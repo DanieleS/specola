@@ -46,8 +46,8 @@ plugin/CLI, the page SDK and the SPA. Keep it in sync with the code.
 - The page still never reaches Specola directly, holds no credential, and
   stays on an opaque origin. The bridge is the same `MessagePort` that
   carries `localStorage` today.
-- Non-goals (v1): backends for single-file pages (only bundles), npm
-  packages with native addons, more than one runner replica, per-page
+- Non-goals (v1): backends for single-file pages (only bundles), more
+  than one runner replica, per-page
   resource accounting/billing, a hostile-tenant sandbox (see Trust model).
 
 ## Trust model
@@ -151,7 +151,8 @@ the runner reads them, through the internal API.
   "egress": ["api.openai.com", "*.googleapis.com"],
   "secrets": ["OPENAI_API_KEY"],
   "cron": [{ "name": "nightly", "schedule": "0 3 * * *" }],
-  "topics": { "public": ["scoreboard"] }
+  "topics": { "public": ["scoreboard"] },
+  "dependencies": { "better-sqlite3": "12.4.1" }
 }
 ```
 
@@ -168,6 +169,12 @@ the runner reads them, through the internal API.
   are missing.
 - `cron` — up to 10 jobs; 5-field cron in UTC, at most once a minute.
 - `topics.public` — push topics a public-link visitor may subscribe to.
+- `dependencies` — npm packages the build left out of the bundle, at
+  exact versions, that the runner installs for the backend (see
+  Dependencies). At most 100; names are npm package names (lower case,
+  optionally scoped, ≤ 214 characters); versions are exact semver
+  (`1.2.3`, `1.2.3-rc.1`), never ranges, tags, URLs or git/file specs.
+  Checked in sorted order, so the first bad entry reported is stable.
 
 The upload's manifest step only knows paths and hashes, so it checks the
 layout (`.specola/` files need a `.specola/backend.json`, at most 64 KiB)
@@ -256,6 +263,7 @@ interface Ctx {
                                // 16 MiB); null when there is neither (cron, an anonymous
                                // caller without a visitor)
   files: FileStore;            // per-page key/value blobs on disk
+  dataDir: string;             // absolute path of a directory of the page's own
   secrets: Record<string, string>; // only the names declared in the manifest
   publish(topic: string, data: unknown, opts?: { to?: string /* sub */ }): void;
   waitUntil(p: Promise<unknown>): void; // keep the worker alive after responding
@@ -274,6 +282,11 @@ interface Ctx {
   `{body: ReadableStream, size, contentType} | null`, `delete(key)`,
   `list(prefix?)`. Keys like bundle paths. For uploads: the page sends a
   `FormData`, the handler reads `await request.formData()` and stores.
+- **`dataDir`** is `<page dir>/data/`, created on first access, for
+  libraries that open files by path (`new Database(path.join(ctx.dataDir,
+  "app.db"))` with `better-sqlite3`). It counts against the page's disk
+  quota and is shared data of the page: it is in snapshots, exports and
+  imports, and a shared wipe empties it (see Data lifecycle).
 - **Outbound HTTP** is the global `fetch`, routed through the runner's
   egress proxy, which allows only the manifest's `egress` hosts (others get
   a `403` from the proxy, which `fetch` surfaces as a failed request with a
@@ -463,7 +476,9 @@ always keeping the newest.
   its in-flight requests. Each worker runs
   with `node --permission --allow-fs-read=<its code dir>,<its page dir>,
   <its snapshots dir>,<the runner's worker bootstrap> --allow-fs-write=<its
-  page dir>` and no child processes, workers or addons,
+  page dir>` and no child processes, workers or addons (a version with
+  `dependencies` also reads its install and may load addons, see
+  Dependencies),
   `--max-old-space-size` from the limits, and its own minimal environment
   (`TZ=UTC`, `NODE_ENV=production`, `LANG=C.UTF-8`; no runner secrets). From
   step 3 it also gets `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY`/`HTTP_PROXY`
@@ -487,6 +502,59 @@ always keeping the newest.
 - **Single replica, by design**: the data lives on the runner's volume.
   Sharding pages across runners is possible later without changing this
   contract.
+
+### Dependencies
+
+Anything the bundle can't carry — native addons above all, a binary built
+for the author's machine — is a **dependency**: the plugin leaves it out of
+the server build (the bundle keeps `import Database from
+"better-sqlite3"`) and writes it, pinned, in the manifest's
+`dependencies`; the runner installs it for itself.
+
+- **Install**: `pnpm install --prod` of a `package.json` holding exactly
+  the manifest's `dependencies`, with install scripts allowed (native
+  packages fetch or build their binary in one), into
+  `/data/deps/{key}/`, `key` = sha256 of the sorted packages, the platform
+  (`linux-x64-glibc`) and the Node ABI. Pages with the same dependencies
+  share one install; a runner on a new Node installs again rather than load
+  addons built for another ABI. pnpm's store (`/data/deps/.store`) is shared
+  by every install, which hard-link from it. An install is written aside
+  and renamed into place, so an install directory that exists is complete;
+  concurrent requests for one install share it.
+- **When**: when the version is **published**. The commit of a bundle
+  whose manifest has dependencies asks the runner (`POST /prepare`) and
+  waits up to 2 minutes for the install; its answer carries
+  `dependencies: {status, message?, dependencies, platform?}`, `status`
+  being `ready`, `installing` (longer than that: it goes on), `failed`
+  (`message` says why) or `unavailable` (the runner could not be asked),
+  and `specola-publish` prints it. Restoring a version from the history
+  asks too, without waiting. A call whose install is not there (one still
+  going, one removed after its retention, a runner whose volume was
+  emptied) installs it as a fallback: it waits up to the first-byte
+  timeout, then answers 503 `backend-unavailable` ("the backend's
+  dependencies are being installed; retry in a few seconds") while the
+  install goes on. A failed install answers 500 `backend-error` and is not
+  tried again by calls for 10 minutes; publishing again tries at once.
+- **Retention**: each use of an install (a publish, a worker taking calls)
+  records it, at most hourly. An install no version used for
+  `RUNNER_DEPS_RETENTION_DAYS` (30) is removed, at the runner's start and
+  daily, then `pnpm store prune` drops what no install links any more;
+  it is installed again when needed. The backend log says what is
+  installed, for which platform and Node, how long it took and, on
+  failure, the end of pnpm's output.
+- **Loading**: the worker gets `--allow-fs-read=<its install>` and
+  `--allow-addons`, and a resolve hook (`module.registerHooks`) resolves
+  a bare import of a listed package, or of one of its subpaths, from the
+  install. Nothing else resolves there.
+- **Isolation**: native code is outside Node's permission model, and
+  install scripts run as the runner's user: a backend with dependencies can
+  reach whatever the runner can. That fits the trust model above;
+  `RUNNER_DEPS=off` turns installs off (such backends then answer 500).
+- `GET /health` carries `dependencies: {enabled, platform, node, abi}`.
+- `POST {runner}/prepare?wait=<ms>` (at most 120000) with `{"page":
+  {"id","version","title"}, "versionId", "codeHash"}` fetches the code and
+  installs its dependencies → 200 `{"status": "none" | "ready" |
+  "installing" | "failed", "message"?, "dependencies"?, "platform"?}`.
 
 ## Secrets
 
@@ -573,7 +641,13 @@ index nor a snapshot names them.
 ### Snapshots
 
 A **snapshot** is every database of the page, copied with `VACUUM INTO`
-(consistent while the worker runs), plus the file index.
+(consistent while the worker runs), plus the file index and the data
+directory (`ctx.dataDir`): the SQLite databases in it (told by their
+header) through `VACUUM INTO` too, their `-wal`, `-shm` and `-journal`
+folded in; every other file byte for byte, best effort (a file being
+written during the copy may be copied half written). A snapshot always has
+a `data/` directory, even empty; one taken before `ctx.dataDir` existed has
+none, and restoring it leaves the data directory as it is.
 
 - **Taken automatically** when a new version becomes current, before its
   worker handles anything (labelled with the version that is leaving: it is
@@ -586,7 +660,7 @@ A **snapshot** is every database of the page, copied with `VACUUM INTO`
   their own quota per page (Limits); past it the oldest automatic ones go
   first.
 - **Restored** by an owner only: it replaces all of the page's data
-  (shared, every user's, files) with the snapshot. When restoring a version
+  (shared, every user's, files, the data directory) with the snapshot. When restoring a version
   from the history, the viewer offers to restore that version's snapshot
   in the same step.
 
@@ -596,15 +670,16 @@ bad migrations, **not** from losing the volume. Back up the volume.
 ### Export, import, wipe
 
 - **Export** (owners and editors, who can read all of it through code
-  anyway): a zip of `shared.sqlite`, the files and a
+  anyway): a zip of `shared.sqlite`, the files, the data directory and a
   `manifest.json` (page, version, date). Users' private databases are not
   in it: each user exports their own (**My data**, any viewer, their
   `userDb` only). `GET /api/pages/{id}/backend/export`,
   `GET /api/pages/{id}/backend/my-data`.
 - **Import** (owner): uploads a zip in the export format and replaces the
-  shared database and the files (snapshot first). It moves a page's data
+  shared database, the files and the data directory (snapshot first). It moves a page's data
   between instances, or seeds it. `PUT /api/pages/{id}/backend/import`.
-- **Wipe** (owner): "Reset shared data and files" or "Reset every user's
+- **Wipe** (owner): "Reset shared data and files" (the data directory
+  included) or "Reset every user's
   data", each after a snapshot. Any user: "Delete my data" (their `userDb`,
   no snapshot: it is theirs to delete).
 
@@ -661,15 +736,20 @@ leaving), `daily`, `manual` (with `label`), `before-restore`,
 optional `-v<N>`, matching `^[0-9]{8}T[0-9]{6}Z-[a-z-]+(-v[0-9]+)?$`.
 
 **Export zip**: `manifest.json` (`{"format":"specola-backend-data",
-"formatVersion":1, "page":{"id","title","version"}, "exportedAt"}`),
+"formatVersion":1, "page":{"id","title","version"}, "exportedAt", "data":true}`),
 `shared.sqlite` (absent when the page has none), `files/index.json`
 (`[{"key","contentType","size","sha256"}]`) and each file at
-`files/data/<key>`. Deflate for everything but the SQLite file and blobs
+`files/data/<key>`, and each file of the data directory at
+`data/<path>` (copied as for a snapshot; files whose path breaks the key
+rules are left out, with a warning in the backend log). `"data": true` says
+the zip carries the data directory, possibly empty; an export without it
+(made before it existed) imports leaving the page's data directory as it
+is. Deflate for everything but the SQLite file and blobs
 whose content type is already compressed. Import accepts exactly this
 layout (unknown entries, paths outside it, duplicate or invalid keys, a
 `sha256` that doesn't match, or an expanded size over the page quota are
-`bad-import`; nothing is changed then). Import replaces `shared.sqlite` and
-the file store, never users' databases.
+`bad-import`; nothing is changed then). Import replaces `shared.sqlite`,
+the file store and the data directory, never users' databases.
 
 **Runner** (bearer; specola has already checked access; page id
 canonical; the caller's sub, when one is needed, in
@@ -941,8 +1021,13 @@ page without a backend they answer an error saying so.
   the client build;
 - writes `.specola/backend.json` from the `backend` option (or a
   `specola.backend.json` next to `vite.config`);
-- fails the build on a native addon import or a manifest that doesn't
-  validate;
+- leaves `backend.dependencies` out of the build (each package and its
+  subpaths stay `import "name"`); a list of names is pinned to the
+  versions installed in the project, found from the server entry as Node
+  would, and a name that isn't installed fails the build;
+- fails the build on a native addon that would be bundled (a `.node` file,
+  or a loader such as `bindings`), naming the package to add to
+  `dependencies`, and on a manifest that doesn't validate;
 - **dev server**: mounts the handler at `/__specola/x/*`, with SQLite and
   files under `.specola-dev/`, secrets from `.env` (only the declared
   names), `ctx.user` from `SPECOLA_DEV_USER`, and the stand-in
@@ -1005,6 +1090,11 @@ amount; the log warns at 99%.
 | `SPECOLA_URL` | runner | specola's internal base URL |
 | `RUNNER_DATA_DIR` | runner | the volume (default `/data`) |
 | `RUNNER_LISTEN` | runner | listen address (default `:8081`) |
+| `RUNNER_DEPS` | runner | `off` refuses backends with dependencies (default `on`) |
+| `RUNNER_PNPM` | runner | the pnpm command (default `pnpm`, in the image) |
+| `RUNNER_NPM_REGISTRY` | runner | registry for dependency installs |
+| `RUNNER_DEPS_INSTALL_TIMEOUT_MS` | runner | one install (default 300000) |
+| `RUNNER_DEPS_RETENTION_DAYS` | runner | an install unused this long is removed (default 30) |
 | `SPECOLA_BACKEND_PURGE_AFTER_DAYS` | specola | purge backend data of pages dormant this long (default: never) |
 
 `docker-compose.yaml` gains a `runner` service and volume, commented out by
@@ -1032,6 +1122,11 @@ false and `specola.fetch` rejects with `BackendUnavailable`
    instructions.
 
 ## Open questions
+
+- **Dependencies, next steps**: a distinct `reason: "preparing"` in the
+  SDK; `backend_query` on databases in `ctx.dataDir`; pinning transitive
+  versions with a lockfile under `.specola/`; the install state in the
+  viewer's Backend panel.
 
 
 - **Bun-compatible handlers**: the contract is web-standard, so it may run

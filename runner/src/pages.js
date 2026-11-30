@@ -31,7 +31,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { entryOf } from './code.js';
-import { SLOTS, commitSwap, exportZip, finishSwap, prepareExport, removeDb, stageImport, stageSwapImport, stageSwapRestore, swapNew, usersBytes, userHash, wipeSlots } from './data.js';
+import { dependenciesOf } from './deps.js';
+import { commitSwap, exportZip, finishSwap, importSlots, prepareExport, removeDb, restoreSlots, stageImport, stageSwapImport, stageSwapRestore, swapNew, usersBytes, userHash, wipeSlots } from './data.js';
 import { RunnerError } from './errors.js';
 import { PageWorker } from './process.js';
 import { QUERY_TIMEOUT_MS, runQuery } from './query.js';
@@ -49,6 +50,8 @@ export class Pages {
    * @param {object} o
    * @param {object} o.config
    * @param {import('./code.js').CodeCache} o.code
+   * @param {import('./deps.js').DepsCache | null} [o.deps] installs the
+   *   versions' dependencies; null: a version that has some can't run
    * @param {import('./log.js').Logs} o.logs
    * @param {() => number} [o.now] the clock of snapshots and of the daily
    *   one (tests move it)
@@ -56,9 +59,10 @@ export class Pages {
    *   (egress.js), or a promise of it while it starts
    * @param {import('./push.js').Publisher} [o.publisher] where ctx.publish goes
    */
-  constructor({ config, code, logs, now = Date.now, egress = null, publisher = null }) {
+  constructor({ config, code, deps = null, logs, now = Date.now, egress = null, publisher = null }) {
     this.config = config;
     this.code = code;
+    this.deps = deps;
     this.logs = logs;
     this.now = now;
     this.egress = egress;
@@ -252,8 +256,11 @@ export class Pages {
       // Cheap refusal first: no need to fetch code that will not run.
       refuseOld(page, inv.page.version);
       const codeDir = await this.code.ensure(inv.versionId, inv.codeHash);
+      // Outside the lock: an install can take minutes, and needs no data.
+      const deps = await this.#depsFor(page.id, codeDir, deadline);
+      if (isGone()) return null;
       // Inside the lock, a maintenance that started meanwhile wins.
-      const worker = await this.#locked(page, () => (page.offline || page.purged ? null : this.#workerFor(page, inv, codeDir)));
+      const worker = await this.#locked(page, () => (page.offline || page.purged ? null : this.#workerFor(page, inv, codeDir, deps)));
       if (!worker) continue;
       if (isGone()) return null;
       page.title = inv.page.title;
@@ -261,7 +268,53 @@ export class Pages {
     }
   }
 
-  async #workerFor(page, inv, codeDir) {
+  /**
+   * POST /prepare: installs the dependencies of a version just published
+   * (specola calls it at commit), so its first call doesn't wait for them.
+   * Waits up to waitMs → {status: "none" | "ready" | "installing" |
+   * "failed", message?, dependencies?, platform?}.
+   */
+  async prepare({ page, versionId, codeHash }, waitMs) {
+    const codeDir = await this.code.ensure(versionId, codeHash);
+    const deps = await dependenciesOf(codeDir);
+    if (Object.keys(deps).length === 0) return { status: 'none' };
+    const about = { dependencies: deps };
+    if (!this.deps?.enabled) {
+      return { status: 'failed', message: 'This runner does not install backend dependencies (RUNNER_DEPS=off).', ...about };
+    }
+    const log = (level, text) => this.logs.append(page.id, level, text);
+    return { ...(await this.deps.prepare(deps, log, waitMs)), ...about, platform: this.deps.platform.id };
+  }
+
+  // The version's dependencies, installed: {dir, names}, or null when it
+  // has none. A call doesn't wait for an install longer than it may wait
+  // for its first byte: it answers 503 and the install goes on, for the
+  // next call.
+  async #depsFor(pageId, codeDir, deadline) {
+    const deps = await dependenciesOf(codeDir);
+    const names = Object.keys(deps);
+    if (names.length === 0) return null;
+    if (!this.deps) throw new RunnerError(500, 'backend-error', 'This runner does not install backend dependencies.');
+    // Installed at publish time; installing here is the fallback, for an
+    // install removed after a long time unused, or one that failed then.
+    const install = this.deps.ensure(deps, (level, text) => this.logs.append(pageId, level, text));
+    install.catch(() => {}); // reported to the call that waits for it, or to the next
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), null);
+    });
+    try {
+      const dir = await Promise.race([install, late]);
+      if (dir === null) {
+        throw new RunnerError(503, 'backend-unavailable', 'The backend\'s dependencies are being installed; retry in a few seconds.');
+      }
+      return { dir, names };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #workerFor(page, inv, codeDir, deps = null) {
     const v = inv.page.version;
     refuseOld(page, v);
     if (page.swapPending) {
@@ -287,6 +340,7 @@ export class Pages {
       page: { ...inv.page },
       codeDir,
       entry,
+      deps,
       pageDir: this.pageDir(page.id),
       snapshotsDir: this.snapshotsDir(page.id),
       limits: this.limits,
@@ -557,7 +611,7 @@ export class Pages {
       // user made after deleting theirs is in later snapshots, which come
       // back whole.
       const skip = new Set(page.erased.filter((e) => e.snapshots.includes(sid)).map((e) => `${e.user}.sqlite`));
-      await this.#replace(id, SLOTS, (dir) => stageSwapRestore(s.dir, dir, skip));
+      await this.#replace(id, await restoreSlots(s.dir), (dir) => stageSwapRestore(s.dir, dir, skip));
       const restoredFor = current !== null && page.version !== null && current > page.version ? current : null;
       if (restoredFor !== page.restoredFor) {
         page.restoredFor = restoredFor;
@@ -602,10 +656,11 @@ export class Pages {
     // written.
     const pin = path.join(this.snapshotsDir(id), `.tmp-export-${randomBytes(6).toString('hex')}`);
     try {
-      const { shared, rows } = await this.#dataLocked(page, () => prepareExport(pageDir, pin));
+      const { shared, rows, data, skipped } = await this.#dataLocked(page, () => prepareExport(pageDir, pin));
+      if (skipped.length) this.logs.append(id, 'warn', `export: left out ${skipped.join(', ')}`);
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
       const manifest = { id, title: about.title ?? page.title, version: about.version !== undefined ? about.version : page.version };
-      const zip = exportZip({ pageDir, pin, shared, rows, page: manifest, now: this.now() });
+      const zip = exportZip({ pageDir, pin, shared, rows, data, page: manifest, now: this.now() });
       try {
         await pipeline(zip, res);
       } catch (err) {
@@ -654,9 +709,9 @@ export class Pages {
       return await this.#maintain(id, 'an import', async (page) => {
         const before = await this.#snapshot(page, { kind: 'before-import' });
         await fs.mkdir(this.pageDir(id), { recursive: true });
-        await this.#replace(id, ['shared.sqlite', 'files.sqlite'], (dir) => stageSwapImport(this.pageDir(id), work, dir));
+        await this.#replace(id, importSlots(staged), (dir) => stageSwapImport(this.pageDir(id), work, dir));
         await this.#afterReplace(id, before);
-        this.logs.append(id, 'info', `data imported: ${staged.shared ? 'a shared database' : 'no shared database'} and ${staged.files} file(s) (the data before it is in ${before.id})`);
+        this.logs.append(id, 'info', `data imported: ${staged.shared ? 'a shared database' : 'no shared database'}, ${staged.files} file(s)${staged.data !== null ? ` and ${staged.data} file(s) in the data directory` : ''} (the data before it is in ${before.id})`);
         return { before: publicSnapshot(before) };
       });
     } finally {

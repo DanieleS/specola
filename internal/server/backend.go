@@ -734,3 +734,33 @@ func (c *cancelOnClose) Close() error {
 	c.cancel()
 	return c.ReadCloser.Close()
 }
+
+// commitPrepareWait is how long a bundle commit waits for its version's
+// dependencies to install. Installs from prebuilt binaries take seconds; a
+// longer one goes on, and the commit says it is still installing.
+const commitPrepareWait = 2 * time.Minute
+
+// prepareBackend has the runner install the dependencies of page id's
+// current version, waiting up to wait. nil when there is nothing to
+// install (no runner, no backend, no dependencies) or the page is gone.
+func (s *Server) prepareBackend(ctx context.Context, id string, wait time.Duration) *backend.PrepareResult {
+	if s.runner == nil {
+		return nil
+	}
+	t, err := s.st.CronTarget(ctx, id)
+	if err != nil || t.Manifest == nil || len(t.Manifest.Dependencies) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait+30*time.Second)
+	defer cancel()
+	res, err := s.runner.Prepare(ctx, backend.Page{ID: t.ID, Version: t.Version, Title: t.Title}, t.VersionID, t.CodeHash, wait)
+	if err != nil {
+		slog.Warn("preparing a backend's dependencies failed", "page", t.ID, "version", t.Version, "err", err)
+		return &backend.PrepareResult{
+			Status:       "unavailable",
+			Message:      "The backend runner could not be asked to install the dependencies; they will be installed at the first call.",
+			Dependencies: t.Manifest.Dependencies,
+		}
+	}
+	return res
+}

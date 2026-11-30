@@ -475,6 +475,12 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 	)
 	if req.RestoreFrom != 0 {
 		version, err = s.st.RestoreVersion(r.Context(), subOf(r.Context()), chi.URLParam(r, "id"), req.RestoreFrom, req.Note)
+		if err == nil {
+			// A restored backend version runs at once: its dependencies may
+			// have been removed long ago. Started, not waited for.
+			id := chi.URLParam(r, "id")
+			go s.prepareBackend(context.WithoutCancel(r.Context()), id, 0)
+		}
 	} else {
 		version, err = s.st.AddVersion(r.Context(), chi.URLParam(r, "id"), req.HTML, req.Note, subOf(r.Context()))
 	}

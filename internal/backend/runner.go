@@ -1,16 +1,19 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -252,6 +255,47 @@ func (r *Runner) Invoke(ctx context.Context, encodedHead string, body io.Reader,
 		req.Body = http.NoBody
 	}
 	return r.client.Do(req)
+}
+
+// PrepareResult is where a version's dependencies are on the runner
+// (docs/page-backends.md, "Dependencies"): Status is "none" (it has none),
+// "ready", "installing" (not done within the wait; it goes on), "failed"
+// (Message says why; the backend log has pnpm's output) or, set by specola,
+// "unavailable" (the runner could not be asked).
+type PrepareResult struct {
+	Status       string            `json:"status"`
+	Message      string            `json:"message,omitempty"`
+	Dependencies map[string]string `json:"dependencies,omitempty"`
+	Platform     string            `json:"platform,omitempty"`
+}
+
+// Prepare asks the runner's POST /prepare to install the dependencies of a
+// version, waiting up to wait for the install to finish.
+func (r *Runner) Prepare(ctx context.Context, page Page, versionID, codeHash string, wait time.Duration) (*PrepareResult, error) {
+	body, err := json.Marshal(map[string]any{"page": page, "versionId": versionID, "codeHash": codeHash})
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"wait": {strconv.FormatInt(wait.Milliseconds(), 10)}}
+	req, err := r.newRequest(ctx, http.MethodPost, "/prepare?"+q.Encode(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := r.slow.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		return nil, fmt.Errorf("runner answered %d to prepare: %s", res.StatusCode, strings.TrimSpace(string(b)))
+	}
+	var out PrepareResult
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // Logs asks the runner's GET /logs for a page's recent log lines after seq
