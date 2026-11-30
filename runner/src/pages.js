@@ -268,6 +268,24 @@ export class Pages {
     }
   }
 
+  /**
+   * POST /prepare: installs the dependencies of a version just published
+   * (specola calls it at commit), so its first call doesn't wait for them.
+   * Waits up to waitMs → {status: "none" | "ready" | "installing" |
+   * "failed", message?, dependencies?, platform?}.
+   */
+  async prepare({ page, versionId, codeHash }, waitMs) {
+    const codeDir = await this.code.ensure(versionId, codeHash);
+    const deps = await dependenciesOf(codeDir);
+    if (Object.keys(deps).length === 0) return { status: 'none' };
+    const about = { dependencies: deps };
+    if (!this.deps?.enabled) {
+      return { status: 'failed', message: 'This runner does not install backend dependencies (RUNNER_DEPS=off).', ...about };
+    }
+    const log = (level, text) => this.logs.append(page.id, level, text);
+    return { ...(await this.deps.prepare(deps, log, waitMs)), ...about, platform: this.deps.platform.id };
+  }
+
   // The version's dependencies, installed: {dir, names}, or null when it
   // has none. A call doesn't wait for an install longer than it may wait
   // for its first byte: it answers 503 and the install goes on, for the
@@ -277,6 +295,8 @@ export class Pages {
     const names = Object.keys(deps);
     if (names.length === 0) return null;
     if (!this.deps) throw new RunnerError(500, 'backend-error', 'This runner does not install backend dependencies.');
+    // Installed at publish time; installing here is the fallback, for an
+    // install removed after a long time unused, or one that failed then.
     const install = this.deps.ensure(deps, (level, text) => this.logs.append(pageId, level, text));
     install.catch(() => {}); // reported to the call that waits for it, or to the next
     let timer;

@@ -520,12 +520,26 @@ the server build (the bundle keeps `import Database from
   addons built for another ABI. pnpm's store (`/data/deps/.store`) is shared
   by every install, which hard-link from it. An install is written aside
   and renamed into place, so an install directory that exists is complete;
-  concurrent first calls share one install.
-- **When**: before the version's worker starts. A call waits for it up to
-  the first-byte timeout, then answers 503 `backend-unavailable` ("the
-  backend's dependencies are being installed; retry in a few seconds")
-  while the install goes on. A failed install answers 500 `backend-error`
-  and is not tried again for 10 minutes. The backend log says what is
+  concurrent requests for one install share it.
+- **When**: when the version is **published**. The commit of a bundle
+  whose manifest has dependencies asks the runner (`POST /prepare`) and
+  waits up to 2 minutes for the install; its answer carries
+  `dependencies: {status, message?, dependencies, platform?}`, `status`
+  being `ready`, `installing` (longer than that: it goes on), `failed`
+  (`message` says why) or `unavailable` (the runner could not be asked),
+  and `specola-publish` prints it. Restoring a version from the history
+  asks too, without waiting. A call whose install is not there (one still
+  going, one removed after its retention, a runner whose volume was
+  emptied) installs it as a fallback: it waits up to the first-byte
+  timeout, then answers 503 `backend-unavailable` ("the backend's
+  dependencies are being installed; retry in a few seconds") while the
+  install goes on. A failed install answers 500 `backend-error` and is not
+  tried again by calls for 10 minutes; publishing again tries at once.
+- **Retention**: each use of an install (a publish, a worker taking calls)
+  records it, at most hourly. An install no version used for
+  `RUNNER_DEPS_RETENTION_DAYS` (30) is removed, at the runner's start and
+  daily, then `pnpm store prune` drops what no install links any more;
+  it is installed again when needed. The backend log says what is
   installed, for which platform and Node, how long it took and, on
   failure, the end of pnpm's output.
 - **Loading**: the worker gets `--allow-fs-read=<its install>` and
@@ -537,6 +551,10 @@ the server build (the bundle keeps `import Database from
   reach whatever the runner can. That fits the trust model above;
   `RUNNER_DEPS=off` turns installs off (such backends then answer 500).
 - `GET /health` carries `dependencies: {enabled, platform, node, abi}`.
+- `POST {runner}/prepare?wait=<ms>` (at most 120000) with `{"page":
+  {"id","version","title"}, "versionId", "codeHash"}` fetches the code and
+  installs its dependencies → 200 `{"status": "none" | "ready" |
+  "installing" | "failed", "message"?, "dependencies"?, "platform"?}`.
 
 ## Secrets
 
@@ -1076,6 +1094,7 @@ amount; the log warns at 99%.
 | `RUNNER_PNPM` | runner | the pnpm command (default `pnpm`, in the image) |
 | `RUNNER_NPM_REGISTRY` | runner | registry for dependency installs |
 | `RUNNER_DEPS_INSTALL_TIMEOUT_MS` | runner | one install (default 300000) |
+| `RUNNER_DEPS_RETENTION_DAYS` | runner | an install unused this long is removed (default 30) |
 | `SPECOLA_BACKEND_PURGE_AFTER_DAYS` | specola | purge backend data of pages dormant this long (default: never) |
 
 `docker-compose.yaml` gains a `runner` service and volume, commented out by
@@ -1104,11 +1123,10 @@ false and `specola.fetch` rejects with `BackendUnavailable`
 
 ## Open questions
 
-- **Dependencies, next steps**: start the install when a version is
-  published (specola → runner) and have `specola-publish` wait for it and
-  print the outcome; a distinct `reason: "preparing"` in the SDK;
-  `backend_query` on databases in `ctx.dataDir`; removing installs no current version uses;
-  pinning transitive versions with a lockfile under `.specola/`.
+- **Dependencies, next steps**: a distinct `reason: "preparing"` in the
+  SDK; `backend_query` on databases in `ctx.dataDir`; pinning transitive
+  versions with a lockfile under `.specola/`; the install state in the
+  viewer's Backend panel.
 
 
 - **Bun-compatible handlers**: the contract is web-standard, so it may run

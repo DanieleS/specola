@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_LIMITS, bundleProblems, compareVersions } from '../lib/rules.js';
-import { BACKEND_DISABLED, PublishError, publish } from '../lib/publish.js';
+import { BACKEND_DISABLED, PublishError, describeDependencies, publish } from '../lib/publish.js';
 import { VERSION } from '../lib/version.js';
 
 const bin = fileURLToPath(new URL('../bin/specola-publish.js', import.meta.url));
@@ -25,7 +25,7 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
  * A fake Specola: one grant per token, a blob store, and knobs to make it
  * misbehave. Records every request in `calls`.
  */
-async function fakeServer({ grant = {}, haveBlobs = [], status = 200, failPutOnce = new Set(), rejectManifest, loseBlobs = false, dropCommitOnce = false } = {}) {
+async function fakeServer({ grant = {}, haveBlobs = [], status = 200, failPutOnce = new Set(), rejectManifest, loseBlobs = false, dropCommitOnce = false, commitExtra = {} } = {}) {
   const state = { calls: [], blobs: new Map(haveBlobs.map((b) => [sha256(b), Buffer.from(b)])), manifest: null, commit: null, puts: [] };
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -75,7 +75,7 @@ async function fakeServer({ grant = {}, haveBlobs = [], status = 200, failPutOnc
       state.used = true;
       // The commit happens, but the answer never reaches the client.
       if (dropCommitOnce) return res.socket.destroy();
-      return send(201, { id: 'page-1', version: 3, url: 'http://specola.test/#/p/page-1' });
+      return send(201, { id: 'page-1', version: 3, url: 'http://specola.test/#/p/page-1', ...commitExtra });
     }
     send(405, 'method not allowed');
   });
@@ -150,6 +150,24 @@ test('uploads only the missing blobs, retries a 503 and commits with the note', 
   } finally {
     await srv.close();
   }
+});
+
+test('the commit\'s word on the backend dependencies is printed', async () => {
+  const dist = makeDist('deps', { 'index.html': INDEX });
+  const dependencies = { status: 'ready', dependencies: { 'better-sqlite3': '12.4.1' }, platform: 'linux-x64-glibc' };
+  const srv = await fakeServer({ commitExtra: { dependencies } });
+  try {
+    const r = await run([`--upload=${srv.url}`, `--dir=${dist}`, '--no-build']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr + r.stdout, /backend dependencies installed on linux-x64-glibc: better-sqlite3@12\.4\.1/);
+    assert.deepEqual(JSON.parse(r.stdout).dependencies, dependencies);
+  } finally {
+    await srv.close();
+  }
+  const deps = { 'better-sqlite3': '12.4.1' };
+  assert.match(describeDependencies({ status: 'installing', dependencies: deps }), /still installing \(better-sqlite3@12\.4\.1\): calls answer 503/);
+  assert.match(describeDependencies({ status: 'failed', dependencies: deps, message: 'exit 1' }), /WARNING: installing the backend dependencies failed \(better-sqlite3@12\.4\.1\): exit 1/);
+  assert.match(describeDependencies({ status: 'unavailable', dependencies: deps, message: 'later' }), /\(better-sqlite3@12\.4\.1\): later/);
 });
 
 test('commit without --note sends no note', async () => {

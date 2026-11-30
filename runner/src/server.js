@@ -38,6 +38,9 @@ const ROLES = new Set(['owner', 'editor', 'viewer', 'public', 'cron']);
 const MAX_INVOKE_HEADER = 48 * 1024;
 const MAX_HEADER_SIZE = 64 * 1024;
 const MAX_JSON_BODY = 64 * 1024;
+// How long POST /prepare may wait for an install: specola holds the commit
+// of a publish that long, below the 5 minutes a client waits for a response.
+const MAX_PREPARE_WAIT_MS = 120_000;
 // A query's body: up to 100 KiB of SQL (query.js) and its params.
 const MAX_QUERY_BODY = 1024 * 1024;
 const JOB_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -280,6 +283,7 @@ export function createRunner(config, { fetch: f, now, egress: egressOptions = {}
   // Tests without a deps section get the defaults: installs on, pnpm on PATH.
   const deps = new DepsCache({ dataDir: config.dataDir, ...(config.deps ?? {}) });
   const pages = new Pages({ config, code, deps, logs, now, egress, publisher });
+  let collectTimer = null;
   // Compared as digests: equal lengths for timingSafeEqual, whatever was sent.
   const expected = createHash('sha256').update(`Bearer ${config.token}`).digest();
   const authorized = (req) => {
@@ -317,6 +321,18 @@ export function createRunner(config, { fetch: f, now, egress: egressOptions = {}
         if (!allow('POST')) return;
         const inv = parseInvoke(req.headers['x-specola-invoke']);
         await pages.invoke(inv, req, res);
+        return;
+      }
+      case '/prepare': {
+        if (!allow('POST')) return;
+        const body = await readJSON(req);
+        const page = body.page;
+        if (!isObject(page) || !isString(page.id) || !ID.test(page.id)) throw badRequest('page.id is invalid');
+        if (!isString(body.versionId) || !ID.test(body.versionId)) throw badRequest('versionId is invalid');
+        if (!isString(body.codeHash) || !HASH.test(body.codeHash)) throw badRequest('codeHash is invalid');
+        const wait = url.searchParams.get('wait') ?? '0';
+        if (!/^\d{1,9}$/.test(wait)) throw badRequest('wait is invalid');
+        sendJSON(res, 200, await pages.prepare(body, Math.min(Number(wait), MAX_PREPARE_WAIT_MS)));
         return;
       }
       case '/scheduled': {
@@ -376,6 +392,11 @@ export function createRunner(config, { fetch: f, now, egress: egressOptions = {}
     },
     async listen(port = config.listen.port, host = config.listen.host) {
       await egress;
+      // Unused dependency installs go after their retention: now, then daily.
+      const collect = () => deps.collect((t) => console.log(`runner: ${t}`)).catch((err) => console.error('runner: collecting dependency installs failed', err));
+      collect();
+      collectTimer = setInterval(collect, 24 * 60 * 60_000);
+      collectTimer.unref();
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, host, () => {
@@ -385,6 +406,7 @@ export function createRunner(config, { fetch: f, now, egress: egressOptions = {}
       });
     },
     async close() {
+      clearInterval(collectTimer);
       await new Promise((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();

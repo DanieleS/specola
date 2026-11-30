@@ -229,9 +229,11 @@ export default {
   `{"better-sqlite3": "12.4.1"}`. An object of exact versions works too.
 - Those packages, and their subpaths, stay `import "name"` in the bundle;
   everything else is still bundled.
-- The first call after publishing may answer 503 for a few seconds while
-  the runner installs them; the backend log shows the install and, if it
-  fails, pnpm's output. Packages without a prebuilt binary for Linux need
+- They are installed when you publish: `specola-publish` waits for the
+  install (up to 2 minutes) and prints the outcome; if it fails, the
+  backend log has pnpm's output. An install unused for 30 days is removed
+  from the runner and installed again at the next call (which may answer
+  503 for a few seconds meanwhile). Packages without a prebuilt binary for Linux need
   a runner image with a toolchain.
 - `ctx.dataDir` is a directory of the page's own for files such libraries
   open; it counts against the page's 1 GiB and is in snapshots, exports

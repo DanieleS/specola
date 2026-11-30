@@ -35,6 +35,17 @@ type fakeRunner struct {
 	release chan struct{} // closed: /slow calls answer
 	gone    chan struct{} // a /slow call saw its caller go away
 	data    fakeData      // the data routes (backenddata_test.go)
+	// prepares are the POST /prepare calls (deps_test.go), each its body
+	// and wait; prepared answers them.
+	prepares []prepareCall
+	prepared string
+}
+
+type prepareCall struct {
+	Page      backend.Page `json:"page"`
+	VersionID string       `json:"versionId"`
+	CodeHash  string       `json:"codeHash"`
+	Wait      string       `json:"-"`
 }
 
 type runnerCall struct {
@@ -56,6 +67,23 @@ func newFakeRunner(t *testing.T) *fakeRunner {
 			r.URL.Query().Get("page"), r.URL.Query().Get("since"))
 	})
 	mux.HandleFunc("/pages/", fr.serveData)
+	mux.HandleFunc("POST /prepare", func(w http.ResponseWriter, r *http.Request) {
+		var c prepareCall
+		if json.NewDecoder(r.Body).Decode(&c) != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		c.Wait = r.URL.Query().Get("wait")
+		fr.mu.Lock()
+		fr.prepares = append(fr.prepares, c)
+		answer := fr.prepared
+		fr.mu.Unlock()
+		if answer == "" {
+			answer = `{"status":"ready","dependencies":{"better-sqlite3":"12.4.1"},"platform":"linux-x64-glibc"}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, answer)
+	})
 	mux.HandleFunc("POST /invoke", func(w http.ResponseWriter, r *http.Request) {
 		var c runnerCall
 		raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get("X-Specola-Invoke"))

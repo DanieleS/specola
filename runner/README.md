@@ -80,6 +80,7 @@ same `SPECOLA_RUNNER_TOKEN`, and `SPECOLA_SECRETS_KEY` (see
 | `RUNNER_PNPM` | `pnpm` | The pnpm command that installs dependencies |
 | `RUNNER_NPM_REGISTRY` | npm's | Registry the installs use (a mirror, a private registry); `npm_config_*` variables and the proxy variables of the runner's environment reach pnpm too |
 | `RUNNER_DEPS_INSTALL_TIMEOUT_MS` | 300000 | One install; past it, it is killed and fails |
+| `RUNNER_DEPS_RETENTION_DAYS` | 30 | An install no version used this long is removed (and installed again if needed) |
 | `RUNNER_EGRESS_ALLOW_LOOPBACK_FOR_TESTS` | unset | **Tests only.** `1` lets the egress proxy connect a host on a page's `egress` list that resolves to loopback, on any port, so an end-to-end test (`e2e/backends.mjs`) can serve the "outside" host itself. Every other egress rule stays. The runner refuses to start with it under `NODE_ENV=production`, and warns when it is set |
 
 Fixed, for now: a scheduled run gets 5 minutes; a page publishes at most
@@ -203,9 +204,12 @@ instead of loading addons built for another ABI. Install scripts run
 binary in one; pnpm gets `HOME` under `deps/.home`, the proxy and `npm_config_*`
 variables of the runner's environment, and never the runner's token.
 
-The first call waits for the install up to the first-byte timeout, then
-answers `503 backend-unavailable` ("being installed; retry") while the
-install goes on. Progress, the time it took and, on failure, the end of
+Specola asks for the install when the version is published (`POST
+/prepare?wait=<ms>`, see the contract), so calls find it done. A call
+whose install isn't there (still going, removed after its retention, an
+emptied volume) installs it as a fallback: it waits up to the first-byte
+timeout, then answers `503 backend-unavailable` ("being installed; retry")
+while the install goes on. Progress, the time it took and, on failure, the end of
 pnpm's output are in the page's backend log; a failed install is not
 tried again for 10 minutes (or until the runner restarts). `GET /health`
 says `dependencies: {enabled, platform, node, abi}`.
@@ -214,8 +218,13 @@ Packages with prebuilt binaries for the platform (`better-sqlite3`,
 `sharp`, `argon2`, `bcrypt`, …) need only the registry and the hosts their
 prebuilds come from (GitHub releases for most). Others compile with
 node-gyp, which needs the toolchain image: `docker build --build-arg
-TOOLCHAIN=1`. Nothing removes old installs yet: `deps/{key}` directories
-can be deleted by hand at any time (they are installed again on demand).
+TOOLCHAIN=1`.
+
+Every use of an install (a prepare, a worker's calls) writes
+`deps/{key}/.used`, at most hourly. At start and daily, installs unused
+for `RUNNER_DEPS_RETENTION_DAYS` (30) are removed and `pnpm store prune`
+drops the packages no install links any more. `deps/{key}` directories can
+also be deleted by hand at any time: they are installed again on demand.
 
 A snapshot id is `<UTC stamp>-<kind>`, plus `-v<N>` for a version one
 (`20261125T101500Z-version-v3`, `20261126T080000Z-daily`,

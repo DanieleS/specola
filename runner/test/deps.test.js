@@ -9,6 +9,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import { DepsCache } from '../src/deps.js';
 import { TOKEN, backendWith, logText, startRunner, until } from './helpers.js';
 
 const FAKE_PNPM = fileURLToPath(new URL('./fixtures/fake-pnpm.mjs', import.meta.url));
@@ -31,10 +33,18 @@ const PLAIN = `export default { fetch: () => Response.json({ addons: process.exe
 
 const DEPS = { 'dep-a': '1.0.0', '@scope/dep-b': '2.0.0-rc.1' };
 
+function prepare(r, v, wait = 0, page = 'page-1') {
+  return fetch(`${r.url}/prepare?wait=${wait}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ page: { id: page, version: 1, title: 'T' }, ...v }),
+  }).then(async (res) => ({ status: res.status, body: await res.json() }));
+}
+
 async function installs(r) {
   try {
-    const text = await fs.readFile(path.join(r.dataDir, 'deps', 'installs.log'), 'utf8');
-    return text.trim().split('\n').map((l) => JSON.parse(l));
+    const text = await fs.readFile(path.join(r.dataDir ?? r, 'deps', 'installs.log'), 'utf8');
+    return text.trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.dependencies);
   } catch {
     return [];
   }
@@ -112,6 +122,54 @@ describe('dependencies with a fake pnpm', () => {
     }
   });
 
+  test('prepare installs at publish time, so the first call finds them', async () => {
+    const v = r.publish(backendWith({ dependencies: { 'dep-pre': '1.0.0' } }, `import d from 'dep-pre'; export default { fetch: () => Response.json(d) };`));
+    const res = await prepare(r, v, 5000, 'p6');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, 'ready');
+    assert.deepEqual(res.body.dependencies, { 'dep-pre': '1.0.0' });
+    assert.match(res.body.platform, /^[a-z0-9]+-/);
+    const before = (await installs(r)).length;
+    const call = await r.invoke({ page: 'p6', ...v });
+    assert.deepEqual(await call.json(), { name: 'dep-pre', version: '1.0.0' });
+    assert.equal((await installs(r)).length, before, 'no install at the first call');
+    assert.match(await logText(r, 'p6'), /dependencies installed/);
+
+    // Without dependencies there is nothing to prepare.
+    assert.deepEqual((await prepare(r, r.publish(backendWith({}, PLAIN)))).body, { status: 'none' });
+  });
+
+  test('prepare answers installing when it does not wait long enough, and failed with the reason', async () => {
+    env.npm_config_fake_delay_ms = '800';
+    try {
+      const v = r.publish(backendWith({ dependencies: { 'dep-later': '1.0.0' } }, PLAIN));
+      assert.equal((await prepare(r, v, 50)).body.status, 'installing');
+      assert.equal((await prepare(r, v, 5000)).body.status, 'ready');
+    } finally {
+      delete env.npm_config_fake_delay_ms;
+    }
+    env.npm_config_fake_fail = '1';
+    try {
+      const bad = r.publish(backendWith({ dependencies: { 'dep-nope': '1.0.0' } }, PLAIN));
+      const res = await prepare(r, bad, 5000, 'p7');
+      assert.equal(res.body.status, 'failed');
+      assert.match(res.body.message, /failed \(exit 1\)/);
+      assert.match(await logText(r, 'p7'), /ERR_PNPM_FETCH_404/);
+      // A call within the next 10 minutes doesn't try again; publishing again does.
+      delete env.npm_config_fake_fail;
+      assert.equal((await r.invoke({ page: 'p7', ...bad })).status, 500);
+      assert.equal((await prepare(r, bad, 5000, 'p7')).body.status, 'ready');
+    } finally {
+      delete env.npm_config_fake_fail;
+    }
+  });
+
+  test('prepare checks its body', async () => {
+    const res = await fetch(`${r.url}/prepare`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ page: { id: 'p' }, versionId: 'v', codeHash: 'x' }) });
+    assert.equal(res.status, 400);
+    assert.equal((await fetch(`${r.url}/prepare`, { headers: { authorization: `Bearer ${TOKEN}` } })).status, 405);
+  });
+
   test('health says how dependencies are installed', async () => {
     const res = await fetch(`${r.url}/health`, { headers: { authorization: `Bearer ${TOKEN}` } });
     const { dependencies } = await res.json();
@@ -119,6 +177,37 @@ describe('dependencies with a fake pnpm', () => {
     assert.equal(dependencies.abi, process.versions.modules);
     assert.match(dependencies.platform, new RegExp(`^${process.platform}-${process.arch}`));
   });
+});
+
+test('installs unused for the retention period are removed, the store pruned, and installed again when needed', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'specola-deps-'));
+  let t = Date.parse('2026-11-01T00:00:00Z');
+  const cache = new DepsCache({ dataDir, pnpm: FAKE_PNPM, retentionDays: 30, env: { PATH: process.env.PATH }, now: () => t });
+  try {
+    const old = await cache.ensure({ 'dep-old': '1.0.0' });
+    t += 20 * 86_400_000;
+    const recent = await cache.ensure({ 'dep-recent': '1.0.0' });
+    t += 5 * 86_400_000;
+    await cache.ensure({ 'dep-old': '1.0.0' }); // used on day 25
+    t += 6 * 86_400_000; // day 31: dep-old used 6 days ago, dep-recent 11
+    assert.deepEqual(await cache.collect(), []);
+    t += 19 * 86_400_000;
+    await cache.ensure({ 'dep-recent': '1.0.0' }); // used on day 50
+    t += 6 * 86_400_000; // day 56: dep-old unused for 31 days, dep-recent for 6
+    const lines = [];
+    const removed = await cache.collect((l) => lines.push(l));
+    assert.deepEqual(removed, [path.basename(old)]);
+    await assert.rejects(fs.access(old));
+    await fs.access(recent);
+    assert.match(lines.join('\n'), /removed 1 install\(s\) unused for 30 days/);
+    const log = (await fs.readFile(path.join(dataDir, 'deps', 'installs.log'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(log.at(-1).args.slice(0, 2), ['store', 'prune']);
+    // Needed again: installed again.
+    assert.equal(await cache.ensure({ 'dep-old': '1.0.0' }), old);
+    assert.equal((await installs(dataDir)).filter((i) => i.dependencies['dep-old']).length, 2);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('with RUNNER_DEPS=off a backend with dependencies answers an error', async () => {
@@ -153,9 +242,13 @@ test('the real pnpm installs better-sqlite3, which the backend loads', { skip: p
          };`,
       ),
     );
+    // Installed at publish time, as specola asks at commit.
+    const prep = await prepare(r, v, 120_000);
+    assert.equal(prep.body.status, 'ready', `${JSON.stringify(prep.body)}\n${await logText(r)}`);
     const res = await r.invoke(v);
     const text = await res.text();
     assert.equal(res.status, 200, `${text}\n${await logText(r)}`);
+    assert.equal((await logText(r)).match(/installing dependencies/g).length, 1);
     assert.equal(JSON.parse(text).n, 1);
     assert.equal((await (await r.invoke(v)).json()).n, 2);
   } finally {

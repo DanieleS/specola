@@ -145,7 +145,30 @@ export async function publish(opts, env = {}) {
   // idempotent: see client() for what a 410 on a retry means.
   const result = await http.json('POST', `${base}/commit`, body, 201, { consumes: true });
   log(`specola: published version ${result.version}: ${result.url}`);
+  if (result.dependencies) log(describeDependencies(result.dependencies));
   return result;
+}
+
+/**
+ * What the commit says about the backend's dependencies, which the runner
+ * installs as the version is published (docs/page-backends.md,
+ * "Dependencies").
+ */
+export function describeDependencies(d) {
+  const list = Object.entries(d.dependencies ?? {})
+    .map(([n, v]) => `${n}@${v}`)
+    .join(', ');
+  const on = d.platform ? ` on ${d.platform}` : '';
+  switch (d.status) {
+    case 'ready':
+      return `specola: backend dependencies installed${on}: ${list}`;
+    case 'installing':
+      return `specola: backend dependencies still installing${on} (${list}): calls answer 503 until it is done; the backend log says when`;
+    case 'failed':
+      return `specola: WARNING: installing the backend dependencies failed${on} (${list}): ${d.message ?? 'see the backend log'}. The backend can't run until a version whose dependencies install is published.`;
+    default:
+      return `specola: backend dependencies (${list}): ${d.message ?? d.status}`;
+  }
 }
 
 /**

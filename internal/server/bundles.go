@@ -290,9 +290,13 @@ func (s *Server) handleBundleCommit(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": id, "version": version, "url": s.cfg.AppBaseURL + "/#/p/" + id,
-	})
+	resp := map[string]any{"id": id, "version": version, "url": s.cfg.AppBaseURL + "/#/p/" + id}
+	// The version is live: its dependencies are installed now, not at its
+	// first call, and the publisher learns whether that worked.
+	if deps := s.prepareBackend(r.Context(), id, commitPrepareWait); deps != nil {
+		resp["dependencies"] = deps
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 // bundleUploadReq asks for a bundle upload grant: a new page (title, and

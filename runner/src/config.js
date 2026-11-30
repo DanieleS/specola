@@ -114,6 +114,8 @@ export function loadConfig(env = process.env) {
       pnpm: env.RUNNER_PNPM || 'pnpm',
       registry,
       timeoutMs: env.RUNNER_DEPS_INSTALL_TIMEOUT_MS ? positiveInt('RUNNER_DEPS_INSTALL_TIMEOUT_MS', env.RUNNER_DEPS_INSTALL_TIMEOUT_MS) : 300_000,
+      // An install no version used for this long is removed (installed again if needed).
+      retentionDays: env.RUNNER_DEPS_RETENTION_DAYS ? positiveInt('RUNNER_DEPS_RETENTION_DAYS', env.RUNNER_DEPS_RETENTION_DAYS) : 30,
     },
     egressAllowLoopbackForTests,
     token,

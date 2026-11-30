@@ -5,6 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+if (process.argv[2] === 'store') {
+  fs.appendFileSync(path.join(process.cwd(), 'installs.log'), JSON.stringify({ args: process.argv.slice(2) }) + '\n');
+  process.exit(0);
+}
 const { dependencies = {} } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const delay = Number(process.env.npm_config_fake_delay_ms || 0);
 await new Promise((r) => setTimeout(r, delay));
