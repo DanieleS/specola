@@ -70,6 +70,10 @@ jobs:
         with:
           context: runner
           push: true
+          # python3, make and g++ for backend dependencies without a prebuilt
+          # binary, which compile with node-gyp (runner/Dockerfile).
+          build-args: |
+            TOOLCHAIN=1
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
