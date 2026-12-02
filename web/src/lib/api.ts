@@ -149,7 +149,13 @@ export type VersionInfo = {
 /** Whether page backends are configured on this instance, and reachable now. */
 export type BackendsState = { enabled: boolean; available: boolean };
 
-export type Me = { sub: string; email: string; backends?: BackendsState; offline?: boolean };
+/**
+ * The MCP endpoint agents connect to: mode "oauth" (bearer tokens from the
+ * OIDC issuer), "dev" (no sign-in, the dev user), or "" when it is off.
+ */
+export type McpState = { mode: "oauth" | "dev" | ""; url?: string };
+
+export type Me = { sub: string; email: string; backends?: BackendsState; mcp?: McpState; offline?: boolean };
 
 /** A line of a page's backend log (console output, errors, crashes). */
 export type BackendLogLine = {

@@ -387,10 +387,27 @@ func subOf(ctx context.Context) string { return identityOf(ctx).Sub }
 type meResp struct {
 	auth.Identity
 	Backends backendState `json:"backends"`
+	MCP      mcpState     `json:"mcp"`
+}
+
+// mcpState tells the UI whether agents can connect, and where: the guide to
+// connecting coding agents shows it.
+type mcpState struct {
+	// Mode is "oauth", "dev", or "" when the endpoint is off.
+	Mode string `json:"mode"`
+	URL  string `json:"url,omitempty"`
+}
+
+func (s *Server) mcpState() mcpState {
+	m := mcpState{Mode: s.cfg.MCPMode()}
+	if m.Mode != "" {
+		m.URL = s.cfg.AppBaseURL + "/mcp"
+	}
+	return m
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, meResp{Identity: identityOf(r.Context()), Backends: s.backendState()})
+	writeJSON(w, http.StatusOK, meResp{Identity: identityOf(r.Context()), Backends: s.backendState(), MCP: s.mcpState()})
 }
 
 func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {

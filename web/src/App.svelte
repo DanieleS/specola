@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConnectAgent from "./lib/ConnectAgent.svelte";
   import Gallery from "./lib/Gallery.svelte";
   import Login from "./lib/Login.svelte";
   import Logo from "./lib/Logo.svelte";
@@ -13,13 +14,15 @@
     | { name: "list" }
     | { name: "new"; folderId: string | null }
     | { name: "view"; id: string }
-    | { name: "settings" };
+    | { name: "settings" }
+    | { name: "connect"; client: string | null };
 
   function parseHash(): Route {
     const parts = location.hash.replace(/^#/, "").split("/").filter(Boolean);
     if (parts[0] === "p" && parts[1]) return { name: "view", id: parts[1] };
     if (parts[0] === "new") return { name: "new", folderId: parts[1] ?? null };
     if (parts[0] === "settings") return { name: "settings" };
+    if (parts[0] === "connect") return { name: "connect", client: parts[1] ?? null };
     return { name: "list" };
   }
 
@@ -71,7 +74,27 @@
           >
         {/if}
         {#if email}<span class="text-white/50 hidden sm:inline">{email}</span>{/if}
-        <!-- On a phone the link is an icon, so the header fits. -->
+        <!-- On a phone the links are icons, so the header fits. -->
+        <a
+          href="#/connect"
+          class={route.name === "connect" ? "text-white" : "text-white/50 hover:text-white/80"}
+          title="Connect a coding agent through MCP"
+          aria-label="Connect an agent"
+          aria-current={route.name === "connect" ? "page" : undefined}
+          ><span class="hidden sm:inline whitespace-nowrap">Connect agent</span><span class="sm:hidden"
+            ><svg
+              class="w-5 h-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              ><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4" /></svg
+            ></span
+          ></a
+        >
         <a
           href="#/settings"
           class={route.name === "settings" ? "text-white" : "text-white/50 hover:text-white/80"}
@@ -104,6 +127,8 @@
         <PageViewer id={route.id} />
       {:else if route.name === "settings"}
         <Settings />
+      {:else if route.name === "connect"}
+        <ConnectAgent client={route.client} />
       {:else if route.name === "new"}
         <PublishForm folderId={route.folderId} />
       {:else}
