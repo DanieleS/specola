@@ -191,3 +191,43 @@ func TestRenameMoveArchive(t *testing.T) {
 		}
 	})
 }
+
+// A request that changes something on behalf of the signed-in user must
+// come from Specola's own pages: another site's form or script is refused,
+// while reads and clients that are not browsers go through.
+func TestCrossSiteRequestsRefused(t *testing.T) {
+	ts := newTestServer(t)
+	const alice = "alice@example.com"
+	post := func(h http.Header) int {
+		t.Helper()
+		req, err := http.NewRequest("POST", ts.URL+"/api/folders", strings.NewReader(`{"name":"F"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = h
+		req.Header.Set(userHeader, alice)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for name, c := range map[string]struct {
+		h    http.Header
+		want int
+	}{
+		"no browser headers":  {http.Header{}, http.StatusCreated},
+		"same origin":         {http.Header{"Sec-Fetch-Site": {"same-origin"}}, http.StatusCreated},
+		"another site":        {http.Header{"Sec-Fetch-Site": {"cross-site"}, "Content-Type": {"text/plain"}}, http.StatusForbidden},
+		"a sibling host":      {http.Header{"Sec-Fetch-Site": {"same-site"}}, http.StatusForbidden},
+		"another origin, old": {http.Header{"Origin": {"https://evil.example"}}, http.StatusForbidden},
+	} {
+		if got := post(c.h); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+	if code, _ := call(t, ts, alice, "GET", "/api/tree", ""); code != http.StatusOK {
+		t.Fatalf("read: %d", code)
+	}
+}

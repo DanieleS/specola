@@ -54,6 +54,9 @@ type Server struct {
 	runner *backend.Runner
 	// calls counts the backend calls running per user and page.
 	calls callLimiter
+	// streams counts the event streams open per user and page, and per
+	// public link.
+	streams callLimiter
 	// usedMarks holds when this process last recorded, per page id, that
 	// the runner holds data for it (backenddata.go).
 	usedMarks sync.Map
@@ -167,6 +170,12 @@ func New(cfg *config.Config, st *store.Store, a *auth.Auth, tokens mcpauth.Token
 	r.Handle("/app/*", http.NotFoundHandler())
 
 	r.Group(func(r chi.Router) {
+		// What follows acts for whoever the browser is signed in as (a
+		// cookie, a proxy's header, the dev user): a request that changes
+		// something must come from Specola's own pages, not from another
+		// site's form or script. Clients that are not browsers send neither
+		// Sec-Fetch-Site nor Origin and pass.
+		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Use(s.requireAuth)
 		s.routesApps(r)
 		if cfg.ViewOrigin == "" {
