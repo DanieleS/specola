@@ -83,7 +83,27 @@ export async function prepareExport(pageDir, pin) {
     if (err.code !== 'ENOENT') throw err;
   }
   const { files: data, skipped } = await copyData(path.join(pageDir, DATA_DIR), path.join(pin, DATA_DIR), true);
-  return { shared, rows, data, skipped };
+  // The index is the page's own file: its code can write any row into it.
+  // A sha256 becomes a path under files/blobs and a key becomes a name in
+  // the zip, so a row that is not what ctx.files writes is left out, as an
+  // import would refuse it.
+  const bad = [];
+  rows = rows.filter((r) => {
+    const why = exportRowProblem(r);
+    if (why) bad.push(`file ${JSON.stringify(String(r.key).slice(0, 200))} (${why})`);
+    return !why;
+  });
+  return { shared, rows, data, skipped: [...bad, ...skipped] };
+}
+
+/** Why a row of the file index can't be exported, or null. */
+export function exportRowProblem(r) {
+  if (typeof r.sha256 !== 'string' || !SHA.test(r.sha256)) return 'its sha256 is not one';
+  const why = pathProblem(r.key);
+  if (why) return `its key ${why}`;
+  if (!Number.isSafeInteger(r.size) || r.size < 0) return 'its size is not a byte count';
+  if (contentTypeProblem(r.contentType)) return 'its content type is not valid';
+  return null;
 }
 
 /**
@@ -109,6 +129,8 @@ export function exportZip({ pageDir, pin, shared, rows, data = [], page, now }) 
     }
     yield { name: 'files/index.json', size: index.length, method: 8, data: once(index) };
     for (const r of rows) {
+      // prepareExport left such rows out; never build a path from one.
+      if (exportRowProblem(r)) throw new Error(`the file index has an invalid row for ${JSON.stringify(String(r.key).slice(0, 200))}`);
       const p = path.join(pageDir, 'files', 'blobs', r.sha256);
       yield { name: DATA_PREFIX + r.key, size: r.size, method: COMPRESSED.test(r.contentType) ? 0 : 8, data: file(p) };
     }
