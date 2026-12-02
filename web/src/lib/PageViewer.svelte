@@ -13,6 +13,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { backends, refreshBackends } from "./backends.svelte";
   import * as offline from "./offline.svelte";
+  import { lastGalleryHref } from "./gallerynav";
   import AppSettings from "./AppSettings.svelte";
   import PageFrame, { viewSrc } from "./PageFrame.svelte";
   import ShareDialog from "./ShareDialog.svelte";
@@ -257,7 +258,7 @@
     class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 px-3 sm:px-5 py-2 sm:py-0 sm:h-12 border-b border-white/10 shrink-0"
   >
     <div class="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto">
-      <a href="#/" class="shrink-0 text-white/50 hover:text-white/90" aria-label="Back to gallery">←</a>
+      <a href={lastGalleryHref()} class="shrink-0 text-white/50 hover:text-white/90" aria-label="Back to gallery">←</a>
       <span class="font-medium truncate min-w-0">{meta?.name ?? "…"}</span>
       {#if meta && !readOffline}
         <button

@@ -401,3 +401,62 @@ func (s *Store) UpsertUser(ctx context.Context, sub, email, name string) error {
 		  last_login_at = now()`, sub, email, name)
 	return err
 }
+
+// Crumb is one folder on the way to another, as the caller sees it.
+type Crumb struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// FolderTrail is where a folder sits, for a link straight to it.
+type FolderTrail struct {
+	// Trail runs from the topmost folder above it that sub can see down to
+	// the folder itself. Access is inherited downwards, so the folders sub
+	// can see are always the bottom of the chain.
+	Trail []Crumb `json:"trail"`
+	// Own: the top of the trail is one of sub's root folders, so the trail
+	// starts at Home; otherwise it starts at what was shared with sub.
+	Own bool `json:"own"`
+}
+
+// FolderTrail returns the trail to an active folder sub can see.
+func (s *Store) FolderTrail(ctx context.Context, sub, id string) (*FolderTrail, error) {
+	if err := checkFolder(ctx, s.pool, &id, sub, RoleViewer); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH RECURSIVE chain AS (
+		  SELECT id, parent_id, name, created_by_sub, 0 AS depth FROM folder WHERE id = $1::uuid
+		  UNION ALL
+		  SELECT f.id, f.parent_id, f.name, f.created_by_sub, c.depth + 1
+		  FROM folder f JOIN chain c ON f.id = c.parent_id
+		  WHERE c.depth < 64
+		)
+		SELECT id::text, name, folder_access($2, id), parent_id IS NULL AND created_by_sub = $2
+		FROM chain ORDER BY depth DESC`, id, sub)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := &FolderTrail{Trail: []Crumb{}}
+	for rows.Next() {
+		var c Crumb
+		var r Role
+		var ownRoot bool
+		if err := rows.Scan(&c.ID, &c.Name, &r, &ownRoot); err != nil {
+			return nil, err
+		}
+		if r == RoleNone {
+			// Above what sub can see: start again below it.
+			out.Trail, out.Own = out.Trail[:0], false
+			continue
+		}
+		if len(out.Trail) == 0 {
+			out.Own = ownRoot
+		}
+		c.Role = r.String()
+		out.Trail = append(out.Trail, c)
+	}
+	return out, rows.Err()
+}
