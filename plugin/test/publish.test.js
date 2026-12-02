@@ -75,7 +75,7 @@ async function fakeServer({ grant = {}, haveBlobs = [], status = 200, failPutOnc
       state.used = true;
       // The commit happens, but the answer never reaches the client.
       if (dropCommitOnce) return res.socket.destroy();
-      return send(201, { id: 'page-1', version: 3, url: 'http://specola.test/#/p/page-1', ...commitExtra });
+      return send(201, { id: 'page-1', version: 3, url: 'http://specola.test/page/page-1', ...commitExtra });
     }
     send(405, 'method not allowed');
   });
@@ -126,7 +126,7 @@ test('uploads only the missing blobs, retries a 503 and commits with the note', 
   try {
     const r = await run(['--upload', srv.url, '--dir', dist, '--no-build', '--note', 'Add the chart']);
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(JSON.parse(r.stdout), { id: 'page-1', version: 3, url: 'http://specola.test/#/p/page-1' });
+    assert.deepEqual(JSON.parse(r.stdout), { id: 'page-1', version: 3, url: 'http://specola.test/page/page-1' });
 
     const mf = srv.state.manifest;
     assert.equal(mf.pluginVersion, VERSION);

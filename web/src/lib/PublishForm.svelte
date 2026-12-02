@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type BundleUpload } from "./api";
+  import { navigate } from "./router.svelte";
   import { backends } from "./backends.svelte";
 
   let { folderId = null }: { folderId?: string | null } = $props();
@@ -53,7 +54,7 @@
     error = "";
     try {
       const r = await api.createPage(name.trim(), html, folderId, note);
-      location.hash = `#/p/${r.id}`;
+      navigate(`/page/${r.id}`);
     } catch (err) {
       error = String(err);
     } finally {

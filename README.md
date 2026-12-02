@@ -251,7 +251,7 @@ Agents publishing through the MCP otherwise pick stack and style from scratch
 every time. Two things steer them
 ([docs/agent-preferences.md](docs/agent-preferences.md)):
 
-- **Preferences** (header → *Preferences*, `#/settings`), private to each
+- **Preferences** (header → *Preferences*, `/settings`), private to each
   user: a publishing mode (the agent decides, or always an SPA bundle),
   free-form Markdown on stack and style (up to 4000 characters), and an
   optional **style reference**: a page agents take colours, typography and
@@ -637,7 +637,7 @@ so an agent can ask for an **upload grant** and send the file over plain HTTP:
 ```sh
 curl -sS -X PUT -H 'Content-Type: text/html' --data-binary @page.html \
   https://specola.example.com/upload/<token>
-# → {"id": "...", "version": 1, "url": "https://specola.example.com/#/p/..."}
+# → {"id": "...", "version": 1, "url": "https://specola.example.com/page/..."}
 ```
 
 A grant is single-use and valid for 10 minutes; only its sha256 is stored.

@@ -3,7 +3,7 @@
 // 1 to 7): a real runner (runner/), a real Specola in front of it, and a Vite app
 // with a backend (e2e/app-backend) built with the plugin and published with
 // the real specola-publish CLI, then driven in Chromium through the real
-// viewer (/#/p/<id>).
+// viewer (/page/<id>).
 //
 // 1. Backends enabled: GET /api/me and the upload grant say so; the app's
 //    shared counter (ctx.db) counts and persists; a note goes to the user's
@@ -236,7 +236,7 @@ async function enabled() {
   const errors = [];
   context.on('weberror', (e) => errors.push(String(e.error())));
   viewer = await context.newPage();
-  await viewer.goto(`${app}/#/p/${id}`);
+  await viewer.goto(`${app}/page/${id}`);
   frame = await pageFrame(viewer, id);
   check((await ready(frame)) === 'ready', 'the app loaded and called its backend');
   check((await frame.textContent('#count')) === '1', 'the counter starts at 1', await frame.textContent('#count'));
@@ -417,7 +417,7 @@ async function disabled(id) {
   const ctx = await browser.newContext();
   try {
     const page = await ctx.newPage();
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     const f = await pageFrame(page, id);
     check((await ready(f)) === 'failed', 'the page still opens');
     const err = await f.evaluate(() => window.__e2eError);
@@ -440,7 +440,7 @@ async function dataLifecycle(id) {
   ctx.on('weberror', (e) => errors.push(String(e.error())));
   try {
     const page = await ctx.newPage();
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     await ready(await pageFrame(page, id));
     await page.getByRole('button', { name: 'Backend', exact: true }).click();
     await page.locator('[data-backend-panel]').getByRole('tab', { name: 'Data' }).click();
@@ -598,7 +598,7 @@ async function viewerData(id) {
   await ctx.route((url) => url.origin === viewerApp, (route) => route.continue({ headers: { ...route.request().headers(), [USER_HEADER.toLowerCase()]: VIEWER } }));
   try {
     const page = await ctx.newPage();
-    await page.goto(`${viewerApp}/#/p/${id}`);
+    await page.goto(`${viewerApp}/page/${id}`);
     await ready(await pageFrame(page, id));
     await page.getByRole('button', { name: 'Backend', exact: true }).click();
     const panel = page.locator('[data-backend-data]');
@@ -658,7 +658,7 @@ async function purge(id) {
   const ctx = await browser.newContext();
   try {
     const page = await ctx.newPage();
-    await page.goto(`${app}/#/`);
+    await page.goto(`${app}/`);
     await page.getByRole('button', { name: 'Archived' }).click();
     const notice = page.locator('[data-purge-notice]');
     await notice.waitFor({ timeout: 10000 }).catch(() => {});
@@ -705,7 +705,7 @@ async function secrets(id) {
   ctx.on('weberror', (e) => errors.push(String(e.error())));
   try {
     const page = await ctx.newPage();
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     await ready(await pageFrame(page, id));
     const notice = page.locator('[data-secrets-missing]');
     await notice.waitFor({ timeout: 10000 }).catch(() => {});
@@ -791,7 +791,7 @@ async function scheduledJobs(id) {
   const ctx = await browser.newContext();
   try {
     const page = await ctx.newPage();
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     await ready(await pageFrame(page, id));
     await page.getByRole('button', { name: 'Backend', exact: true }).click();
     await page.locator('[data-backend-panel]').getByRole('tab', { name: 'Jobs' }).click();
@@ -841,11 +841,11 @@ async function push(id) {
   await ctxB.route((url) => url.origin === viewerApp, (route) => route.continue({ headers: { ...route.request().headers(), [USER_HEADER.toLowerCase()]: VIEWER } }));
   try {
     const pageA = await ctxA.newPage();
-    await pageA.goto(`${app}/#/p/${id}`);
+    await pageA.goto(`${app}/page/${id}`);
     const frameA = await pageFrame(pageA, id);
     await ready(frameA);
     const pageB = await ctxB.newPage();
-    await pageB.goto(`${viewerApp}/#/p/${id}`);
+    await pageB.goto(`${viewerApp}/page/${id}`);
     const frameB = await pageFrame(pageB, id);
     await ready(frameB);
     const listen = (f) => f.evaluate(() => {
@@ -952,20 +952,20 @@ async function publicLink(id) {
   } finally {
     await ctx.close();
   }
-  const topic = await fetch(`${app}/p/${tok}/events?v=${version}&topic=chat`);
+  const topic = await fetch(`${app}/page/${tok}/events?v=${version}&topic=chat`);
   check(topic.status === 403 && topic.headers.get('x-specola-error') === 'not-public', 'a topic that is not public: 403 not-public', topic.status);
 
   // The rate limit per link and client IP (60 a minute).
   let res;
   for (let i = 0; i < 70; i++) {
-    res = await fetch(`${app}/p/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
+    res = await fetch(`${app}/page/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
     if (res.status === 429) break;
     await res.arrayBuffer();
   }
   check(res.status === 429 && res.headers.get('x-specola-error') === 'too-many-requests' && Number(res.headers.get('retry-after')) > 0, 'public calls are rate limited: 429 with Retry-After', { status: res.status, retryAfter: res.headers.get('retry-after') });
 
   await api('DELETE', `/api/pages/${id}/links/${link.id}`);
-  const revoked = await fetch(`${app}/p/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
+  const revoked = await fetch(`${app}/page/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
   check(revoked.status === 404, 'a revoked link stops calls at once', revoked.status);
 }
 

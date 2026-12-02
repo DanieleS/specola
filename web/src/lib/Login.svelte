@@ -2,6 +2,9 @@
   import Logo from "./Logo.svelte";
 
   let { error = "" }: { error?: string } = $props();
+
+  // Back to where the link pointed once signed in.
+  const login = "/auth/login?next=" + encodeURIComponent(location.pathname + location.search);
 </script>
 
 <div class="min-h-screen flex items-center justify-center px-5">
@@ -12,7 +15,7 @@
     </div>
     <p class="text-white/50 mb-8">Sign in to see your pages.</p>
     <a
-      href="/auth/login"
+      href={login}
       class="block w-full px-4 py-2.5 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400"
     >
       Sign in

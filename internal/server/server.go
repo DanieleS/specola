@@ -870,7 +870,7 @@ func (s *Server) serveView(w http.ResponseWriter, r *http.Request, sub, id, base
 	}
 	sv, err := s.st.ServeVersion(ctx, sub, id, n)
 	if errors.Is(err, store.ErrSuperseded) {
-		writeSuperseded(w, ancestors, s.cfg.AppBaseURL+"/#/p/"+id)
+		writeSuperseded(w, ancestors, s.cfg.AppBaseURL+"/page/"+id)
 		return
 	}
 	if err != nil {
@@ -937,7 +937,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": id, "version": version, "url": s.cfg.AppBaseURL + "/#/p/" + id,
+		"id": id, "version": version, "url": s.cfg.AppBaseURL + "/page/" + id,
 	})
 }
 

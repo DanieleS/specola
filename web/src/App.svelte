@@ -7,6 +7,7 @@
   import Settings from "./lib/Settings.svelte";
   import { Unauthorized, UNAUTHORIZED_EVENT } from "./lib/api";
   import * as offline from "./lib/offline.svelte";
+  import { nav } from "./lib/router.svelte";
   import { startSession } from "./lib/session";
 
   type Route =
@@ -15,15 +16,15 @@
     | { name: "view"; id: string }
     | { name: "settings" };
 
-  function parseHash(): Route {
-    const parts = location.hash.replace(/^#/, "").split("/").filter(Boolean);
-    if (parts[0] === "p" && parts[1]) return { name: "view", id: parts[1] };
+  function parseRoute(path: string): Route {
+    const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === "page" && parts[1]) return { name: "view", id: parts[1] };
     if (parts[0] === "new") return { name: "new", folderId: parts[1] ?? null };
     if (parts[0] === "settings") return { name: "settings" };
     return { name: "list" };
   }
 
-  let route = $state<Route>(parseHash());
+  let route = $derived<Route>(parseRoute(nav.path));
   let auth = $state<"loading" | "in" | "out">("loading");
   let authError = $state("");
   let email = $state("");
@@ -39,7 +40,6 @@
       if (!(e instanceof Unauthorized)) authError = String(e);
     });
 
-  addEventListener("hashchange", () => (route = parseHash()));
   addEventListener(UNAUTHORIZED_EVENT, () => (auth = "out"));
 
   // What is kept offline belongs to this user: drop it before signing out.
@@ -55,13 +55,13 @@
 {:else if auth === "in"}
   <div class="min-h-screen flex flex-col">
     <header class="flex items-center justify-between gap-3 px-4 sm:px-5 h-14 border-b border-white/10">
-      <a href="#/" class="flex items-center gap-2 font-semibold tracking-tight text-lg">
+      <a href="/" class="flex items-center gap-2 font-semibold tracking-tight text-lg">
         <Logo class="w-5 h-5 text-amber-400" />
         Specola
       </a>
       <div class="flex items-center gap-3 sm:gap-4 text-sm">
         {#if offline.net.online}
-          <a href="#/new" class="whitespace-nowrap px-3 py-1.5 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400">
+          <a href="/new" class="whitespace-nowrap px-3 py-1.5 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400">
             New page
           </a>
         {:else}
@@ -73,7 +73,7 @@
         {#if email}<span class="text-white/50 hidden sm:inline">{email}</span>{/if}
         <!-- On a phone the link is an icon, so the header fits. -->
         <a
-          href="#/settings"
+          href="/settings"
           class={route.name === "settings" ? "text-white" : "text-white/50 hover:text-white/80"}
           title="Preferences for agents"
           aria-label="Preferences"

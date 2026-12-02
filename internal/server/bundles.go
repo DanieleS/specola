@@ -290,7 +290,7 @@ func (s *Server) handleBundleCommit(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
-	resp := map[string]any{"id": id, "version": version, "url": s.cfg.AppBaseURL + "/#/p/" + id}
+	resp := map[string]any{"id": id, "version": version, "url": s.cfg.AppBaseURL + "/page/" + id}
 	// The version is live: its dependencies are installed now, not at its
 	// first call, and the publisher learns whether that worked.
 	if deps := s.prepareBackend(r.Context(), id, commitPrepareWait); deps != nil {

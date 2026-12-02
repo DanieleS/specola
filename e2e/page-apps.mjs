@@ -112,7 +112,7 @@ async function checkApps(app) {
   check(m.url === app + '/manifest.webmanifest' && JSON.parse(m.data).id === '/', "Specola's own manifest", m.url);
 
   // The viewer links to the page's app.
-  await page.goto(`${app}/#/p/${id}`);
+  await page.goto(`${app}/page/${id}`);
   const link = page.getByRole('link', { name: /Install as app/ });
   await link.waitFor();
   check((await link.getAttribute('href')) === `/app/${id}/`, 'the viewer links to the app', await link.getAttribute('href'));
@@ -170,7 +170,7 @@ async function checkApps(app) {
 
   // The author sets how the app looks: in the viewer's App dialog, a name
   // and an uploaded icon, which the app's manifest then has.
-  await page.goto(`${app}/#/p/${id}`);
+  await page.goto(`${app}/page/${id}`);
   await page.getByRole('button', { name: 'App…' }).click();
   const dialog = page.locator('[data-app-settings]');
   await dialog.locator('[data-app-name]').fill('Counter app');

@@ -2,9 +2,9 @@ import type { Role } from "./api";
 
 // Where the gallery is, in the URL, so that Back goes to the folder you came
 // from and a folder can be linked to:
-//   #/              Home
-//   #/favorites     (and #/shared, #/offline, #/archived) a tab's top
-//   #/f/{id}        a folder
+//   /              Home
+//   /favorites     (and /shared, /offline, /archived) a tab's top
+//   /folder/{id}   a folder
 // A folder's URL doesn't say which tab it was reached from: the breadcrumb
 // trail that led there is kept in history.state, and worked out from the
 // folder itself when the link is opened fresh.
@@ -23,15 +23,15 @@ export const homes: Record<Tab, Crumb> = {
 
 export function galleryHref(loc: GalleryLoc): string {
   const here = loc.stack[loc.stack.length - 1];
-  if (here.id !== null) return `#/f/${encodeURIComponent(here.id)}`;
-  return loc.tab === "mine" ? "#/" : `#/${loc.tab}`;
+  if (here.id !== null) return `/folder/${encodeURIComponent(here.id)}`;
+  return loc.tab === "mine" ? "/" : `/${loc.tab}`;
 }
 
 /** What the URL names: a tab's top, a folder by id, or null if it's elsewhere in the app. */
-export function parseGalleryHash(hash: string): { tab: Tab } | { folder: string } | null {
-  const parts = hash.replace(/^#/, "").split("/").filter(Boolean);
+export function parseGalleryPath(path: string): { tab: Tab } | { folder: string } | null {
+  const parts = path.split("/").filter(Boolean);
   if (parts.length === 0) return { tab: "mine" };
-  if (parts[0] === "f") return parts[1] ? { folder: decodeURIComponent(parts[1]) } : null;
+  if (parts[0] === "folder") return parts[1] ? { folder: decodeURIComponent(parts[1]) } : null;
   const t = parts[0] as Tab;
   return t in homes && t !== "mine" ? { tab: t } : null;
 }
@@ -57,8 +57,9 @@ export function rememberGallery(href: string) {
 
 export function lastGalleryHref(): string {
   try {
-    return sessionStorage.getItem(LAST_KEY) ?? "#/";
+    const v = sessionStorage.getItem(LAST_KEY);
+    return v?.startsWith("/") ? v : "/";
   } catch {
-    return "#/";
+    return "/";
   }
 }

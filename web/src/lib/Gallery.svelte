@@ -3,11 +3,13 @@
   import ConventionsDialog from "./ConventionsDialog.svelte";
   import MoveDialog from "./MoveDialog.svelte";
   import * as offline from "./offline.svelte";
+  import { untrack } from "svelte";
   import ShareDialog from "./ShareDialog.svelte";
+  import { nav, navigate as go } from "./router.svelte";
   import {
     galleryHref,
     homes,
-    parseGalleryHash,
+    parseGalleryPath,
     rememberGallery,
     savedLoc,
     type Crumb,
@@ -38,11 +40,11 @@
     rememberGallery(galleryHref(loc));
   }
 
-  // Shows what the URL names. Reached by Back and Forward, by links to the
-  // gallery, and on load.
+  // Shows what the URL names, on load and on every navigation: Back and
+  // Forward, links, and moves within the gallery.
   let syncSeq = 0;
   function sync() {
-    const at = parseGalleryHash(location.hash);
+    const at = parseGalleryPath(location.pathname);
     // Leaving the gallery (a page, the publish form): App shows that.
     if (!at) return;
     const seq = ++syncSeq;
@@ -72,18 +74,16 @@
       })
       .finally(() => seq === syncSeq && (resolving = false));
   }
-  sync();
+  $effect(() => {
+    void nav.seq;
+    untrack(sync);
+  });
 
-  // Moves within the gallery, as a new history entry.
+  // Moves within the gallery, as a new history entry; the trail that led
+  // there goes with it.
   function navigate(loc: GalleryLoc) {
     const href = galleryHref(loc);
-    const snap = $state.snapshot(loc) as GalleryLoc;
-    ++syncSeq;
-    resolving = false;
-    resolveError = "";
-    apply(loc);
-    if (href !== (location.hash || "#/")) history.pushState({ gallery: snap }, "", href);
-    else history.replaceState({ ...history.state, gallery: snap }, "");
+    go(href, { state: { gallery: $state.snapshot(loc) }, replace: href === location.pathname });
   }
 
   function reload() {
@@ -146,7 +146,7 @@
   function open(it: TreeItem) {
     if (tab === "archived") return;
     if (it.kind === "folder") navigate({ tab, stack: [...stack, { id: it.id, name: it.name, role: it.role }] });
-    else location.hash = `#/p/${it.id}`;
+    else go(`/page/${it.id}`);
   }
 
   function goTo(i: number) {
@@ -231,7 +231,7 @@
   const menuItem = "block w-full text-left px-3 py-1.5 text-sm hover:bg-white/10";
 </script>
 
-<svelte:window onclick={() => (menuFor = null)} onpopstate={sync} />
+<svelte:window onclick={() => (menuFor = null)} />
 
 <div class="max-w-5xl mx-auto px-5 py-6">
   <div class="flex flex-wrap items-center justify-between gap-3 text-sm mb-4">
@@ -265,7 +265,7 @@
         {#each results as r (r.id)}
           <li>
             <a
-              href={`#/p/${r.id}`}
+              href={`/page/${r.id}`}
               class="block p-4 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 transition"
             >
               <div class="flex items-center gap-2">
@@ -307,7 +307,7 @@
         {/if}
         {#if canEdit}
           <button class={btn} onclick={newFolder}>+ Folder</button>
-          <a class={btn} href={here.id ? `#/new/${here.id}` : "#/new"}>+ Page</a>
+          <a class={btn} href={here.id ? `/new/${here.id}` : "/new"}>+ Page</a>
         {/if}
       </div>
     </div>
@@ -331,7 +331,7 @@
         {:else}
           <p>Nothing here yet.</p>
           {#if canEdit}
-            <a href={here.id ? `#/new/${here.id}` : "#/new"} class="text-amber-400 hover:underline">Publish a page →</a>
+            <a href={here.id ? `/new/${here.id}` : "/new"} class="text-amber-400 hover:underline">Publish a page →</a>
           {/if}
         {/if}
       </div>

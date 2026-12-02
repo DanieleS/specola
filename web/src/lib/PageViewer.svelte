@@ -235,7 +235,7 @@
   }
 
   async function copyLink() {
-    const url = `${location.origin}/#/p/${id}`;
+    const url = `${location.origin}/page/${id}`;
     try {
       await navigator.clipboard.writeText(url);
       copied = true;

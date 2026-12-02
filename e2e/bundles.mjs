@@ -133,7 +133,7 @@ async function checkServer(app, viewOrigin) {
   try {
     // 1. In the viewer.
     const page = await context.newPage();
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     const frame = await waitFor(() => page.frames().find((f) => f.url().includes(`/view/${id}`)), 'page frame');
     const frameURL = new URL(frame.url());
     const basename = frameURL.pathname;
@@ -218,7 +218,7 @@ async function checkOffline(app, api, id, base) {
       waitFor(() => page.evaluate(([pid, field]) => JSON.parse(localStorage.getItem('specola:offline') || '{}').pages?.[pid]?.[field]?.includes(1), [pid, field]), `page kept (${field})`);
 
     // The new-page form hands out the commands that publish a bundle.
-    await page.goto(`${app}/#/new`);
+    await page.goto(`${app}/new`);
     await page.getByLabel('Title').fill('From the form');
     await page.getByRole('button', { name: 'Get the commands' }).click();
     await page.locator('code.font-mono').nth(1).waitFor();
@@ -232,9 +232,9 @@ async function checkOffline(app, api, id, base) {
     await page.getByLabel('Title').fill('Another title');
     check((await page.locator('code.font-mono').count()) === 0, 'new-page form hides commands made for an earlier title');
 
-    await page.goto(`${app}/#/p/${plain.id}`);
+    await page.goto(`${app}/page/${plain.id}`);
     await kept(plain.id);
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     const online = await waitFor(() => page.frames().find((f) => /^https?:/.test(f.url()) && f.url().includes(`/view/${id}`)), 'page frame');
     expectResults('online in the app', await results(online), { base });
     check(await page.locator('span', { hasText: /^bundle$/ }).first().isVisible(), 'viewer header shows the bundle badge');
@@ -322,7 +322,7 @@ async function checkOffline(app, api, id, base) {
     check(r2.count?.value === count + 2, 'offline: localStorage writes survive reloading the app', { count, offline: r2.count });
 
     // A plain page offline, as before.
-    await page.goto(`${app}/#/p/${plain.id}`);
+    await page.goto(`${app}/page/${plain.id}`);
     const pf = await waitFor(() => page.frames().find((f) => f.url().startsWith('blob:') && f !== frame && f !== again), 'plain offline frame');
     await pf.waitForFunction(() => document.getElementById('p')?.textContent === 'plain ran', null, { timeout: 15000 });
     check(true, 'plain page runs offline');
@@ -333,7 +333,7 @@ async function checkOffline(app, api, id, base) {
       const key = (await c.keys()).find((r) => r.url.includes(`/__offline/pages/${pid}/1/file/`));
       await c.delete(key);
     }, id);
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     await page.getByText("isn't available offline").waitFor();
     check(!page.frames().some((f) => f.url().startsWith('blob:')), 'a bundle not kept whole is reported as not available offline');
 
@@ -359,7 +359,7 @@ async function checkPhoneWidth(context, app, id) {
   const page = await context.newPage();
   try {
     await page.setViewportSize({ width: 375, height: 740 });
-    await page.goto(`${app}/#/p/${id}`);
+    await page.goto(`${app}/page/${id}`);
     await waitFor(() => page.frames().find((f) => f.url().includes(`/view/${id}`)), 'page frame at phone width');
     await page.getByRole('button', { name: 'History' }).waitFor();
     const layout = () =>
