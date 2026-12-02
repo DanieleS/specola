@@ -952,20 +952,20 @@ async function publicLink(id) {
   } finally {
     await ctx.close();
   }
-  const topic = await fetch(`${app}/page/${tok}/events?v=${version}&topic=chat`);
+  const topic = await fetch(`${app}/p/${tok}/events?v=${version}&topic=chat`);
   check(topic.status === 403 && topic.headers.get('x-specola-error') === 'not-public', 'a topic that is not public: 403 not-public', topic.status);
 
   // The rate limit per link and client IP (60 a minute).
   let res;
   for (let i = 0; i < 70; i++) {
-    res = await fetch(`${app}/page/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
+    res = await fetch(`${app}/p/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
     if (res.status === 429) break;
     await res.arrayBuffer();
   }
   check(res.status === 429 && res.headers.get('x-specola-error') === 'too-many-requests' && Number(res.headers.get('retry-after')) > 0, 'public calls are rate limited: 429 with Retry-After', { status: res.status, retryAfter: res.headers.get('retry-after') });
 
   await api('DELETE', `/api/pages/${id}/links/${link.id}`);
-  const revoked = await fetch(`${app}/page/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
+  const revoked = await fetch(`${app}/p/${tok}/x/api/public/hello`, { headers: { 'X-Specola-Version': String(version) } });
   check(revoked.status === 404, 'a revoked link stops calls at once', revoked.status);
 }
 
