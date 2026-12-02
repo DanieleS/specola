@@ -65,14 +65,33 @@ func TestMe(t *testing.T) {
 	var me struct {
 		Sub, Email string
 		Backends   struct{ Enabled, Available bool }
+		MCP        struct{ Mode, URL string }
 	}
 	mustJSON(t, body, &me)
-	if me.Sub != "alice@example.com" || me.Email != "alice@example.com" || me.Backends.Enabled || me.Backends.Available {
+	// Behind a trusted proxy header and no issuer, the MCP endpoint is off.
+	if me.Sub != "alice@example.com" || me.Email != "alice@example.com" || me.Backends.Enabled || me.Backends.Available ||
+		me.MCP.Mode != "" || me.MCP.URL != "" {
 		t.Fatalf("me = %+v", me)
 	}
 
 	if code, _ := call(t, ts, "", "GET", "/api/me", ""); code != http.StatusUnauthorized {
 		t.Fatalf("anonymous me: %d, want 401", code)
+	}
+}
+
+func TestMCPState(t *testing.T) {
+	for _, tc := range []struct {
+		cfg        config.Config
+		mode, want string
+	}{
+		{config.Config{AppBaseURL: "https://s.example", OIDCIssuer: "https://auth.example/oidc"}, "oauth", "https://s.example/mcp"},
+		{config.Config{AppBaseURL: "http://localhost:8080", DevAuthEmail: "you@example.com"}, "dev", "http://localhost:8080/mcp"},
+		{config.Config{AppBaseURL: "https://s.example", TrustedUserHeader: userHeader}, "", ""},
+	} {
+		s := &Server{cfg: &tc.cfg}
+		if got := s.mcpState(); got.Mode != tc.mode || got.URL != tc.want {
+			t.Errorf("%+v: got %+v, want %q %q", tc.cfg, got, tc.mode, tc.want)
+		}
 	}
 }
 

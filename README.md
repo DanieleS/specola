@@ -589,6 +589,12 @@ variables.
 (streamable HTTP) that lets an AI agent publish and organise pages **as the
 user**, so they land in that user's gallery.
 
+**Connect agent** in the UI (`#/connect`) shows how to add it to Claude Code,
+Claude Desktop / claude.ai, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf,
+opencode and other clients, with this instance's URL filled in.
+`GET /api/me` carries `mcp: {mode, url}` for it (`mode` is `oauth`, `dev`, or
+empty when the endpoint is off).
+
 | Tool | Input | Output |
 | --- | --- | --- |
 | `publish_page` | `title`, `html`, `folder_id?`, `note?` | `{id, version, url, app_url}` |

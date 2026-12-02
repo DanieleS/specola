@@ -62,7 +62,8 @@
   <h1 class="text-xl font-semibold mb-1">Preferences for agents</h1>
   <p class="text-sm text-white/60 mb-6">
     What an agent connected through MCP should use when it makes a page for you. They apply when your request
-    doesn't say otherwise; a folder can have conventions of its own, which come first.
+    doesn't say otherwise; a folder can have conventions of its own, which come first. No agent connected yet?
+    <a href="#/connect" class="text-amber-400 hover:text-amber-300">Connect one</a>.
   </p>
 
   {#if loading}
