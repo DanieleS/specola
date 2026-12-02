@@ -130,6 +130,22 @@ func TestRenameMoveArchive(t *testing.T) {
 		expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":null}`, http.StatusForbidden)
 		expect(alice, "PUT", "/api/folders/"+b+"/acl", `{"email":"`+bob+`","role":"viewer"}`, http.StatusNoContent)
 		expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":"`+b+`"}`, http.StatusForbidden)
+		// An editor can't make themselves the owner of someone's item by
+		// moving it into a folder they created, in the shared folder or in
+		// their own root; its owner can move it there.
+		mine := create(bob, "/api/folders", `{"name":"Bob's","parentId":"`+a+`"}`)
+		own := create(bob, "/api/folders", `{"name":"Bob's own"}`)
+		for _, dest := range []string{mine, own} {
+			expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":"`+dest+`"}`, http.StatusForbidden)
+			expect(bob, "PATCH", "/api/folders/"+b, `{"parentId":"`+dest+`"}`, http.StatusForbidden)
+		}
+		expect(bob, "GET", "/api/pages/"+p+"/acl", "", http.StatusForbidden)
+		// What the editor made themselves is theirs to move there.
+		q := create(bob, "/api/pages", `{"name":"Bob's page","html":"<p>x</p>","folderId":"`+a+`"}`)
+		expect(bob, "PATCH", "/api/pages/"+q, `{"parentId":"`+mine+`"}`, http.StatusNoContent)
+		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":"`+mine+`"}`, http.StatusNoContent)
+		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":"`+a+`"}`, http.StatusNoContent)
+
 		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":null}`, http.StatusNoContent)
 		if tree := expect(alice, "GET", "/api/tree", "", http.StatusOK); !strings.Contains(tree, p) {
 			t.Fatalf("page not at root: %s", tree)

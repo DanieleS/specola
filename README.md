@@ -95,7 +95,10 @@ tokens), not by email.
   list, the breadcrumbs or the sidebar) to move it. Archiving and moving
   can be undone from the message that confirms them. Editors can rename and
   move within folders they can edit; moving to the top level and archiving
-  are for owners.
+  are for owners. So is a move that gives an item a new owner: whoever
+  created a folder owns what is in it, so an editor can't move someone's
+  item into a folder that they, or anyone who doesn't own it already,
+  created.
 - **Archiving** a folder hides everything in it, from you and from everyone
   it's shared with, including in search. Restore it from **Archived**.
 - **History**: every publish is a new version. Open the version chip
