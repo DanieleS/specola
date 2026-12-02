@@ -127,6 +127,13 @@ export type SearchResult = TreeItem & {
 
 export type ItemKind = "page" | "folder";
 
+export type FolderTrail = {
+  /** From the topmost folder above it the caller can see, down to the folder. */
+  trail: { id: string; name: string; role: Role }[];
+  /** The trail starts in the caller's Home; otherwise in Shared with me. */
+  own: boolean;
+};
+
 export type VersionInfo = {
   version: number;
   sizeBytes: number;
@@ -390,6 +397,8 @@ function upload<T>(url: string, body: Blob, onProgress?: (fraction: number) => v
 
 export const api = {
   me: () => req<Me>("GET", "/api/me"),
+  /** Where a folder is, for a link straight to it. */
+  folderTrail: (id: string) => req<FolderTrail>("GET", `/api/folders/${encodeURIComponent(id)}`),
   tree: (parent?: string | null) =>
     req<TreeItem[]>("GET", "/api/tree" + (parent ? `?parent=${encodeURIComponent(parent)}` : "")),
   createFolder: (name: string, parentId: string | null) =>

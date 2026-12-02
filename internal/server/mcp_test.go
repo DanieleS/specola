@@ -215,7 +215,7 @@ func TestMCPPublishActsAsTheTokenUser(t *testing.T) {
 		URL     string
 	}
 	callTool(t, cs, "publish_page", map[string]any{"title": "From agent", "html": "<p>v1</p>"}, &pub)
-	if pub.ID == "" || pub.Version != 1 || pub.URL != "http://specola.test/#/p/"+pub.ID {
+	if pub.ID == "" || pub.Version != 1 || pub.URL != "http://specola.test/page/"+pub.ID {
 		t.Fatalf("publish_page = %+v", pub)
 	}
 
@@ -304,7 +304,7 @@ func TestMCPUploadGrant(t *testing.T) {
 		URL     string
 	}
 	mustJSON(t, body, &up)
-	if up.Version != 1 || up.URL != "http://specola.test/#/p/"+up.ID {
+	if up.Version != 1 || up.URL != "http://specola.test/page/"+up.ID {
 		t.Fatalf("upload = %+v", up)
 	}
 	if _, got := call(t, ts, "alice", "GET", "/view/"+up.ID, ""); got != served(html, "/view/"+up.ID) {

@@ -112,9 +112,16 @@ func TestPagesAreCompressed(t *testing.T) {
 
 func TestShellIsRevalidated(t *testing.T) {
 	ts := newTestServer(t)
-	for _, path := range []string{"/", "/some/spa/route"} {
+	// Every route of the app (web/src/App.svelte, web/src/lib/gallerynav.ts)
+	// must reach the shell, not a handler of the server's own.
+	routes := []string{
+		"/", "/some/spa/route", "/page/x", "/folder/x", "/new", "/new/x", "/settings",
+		"/favorites", "/shared", "/offline", "/archived",
+	}
+	for _, path := range routes {
 		res := get(t, ts, "", path, nil)
-		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-cache" {
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-cache" ||
+			!strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
 			t.Fatalf("%s: %d, Cache-Control %q", path, res.StatusCode, res.Header.Get("Cache-Control"))
 		}
 	}

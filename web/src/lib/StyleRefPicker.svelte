@@ -86,7 +86,7 @@
   </div>
 {:else if value}
   <div class="flex flex-wrap items-center gap-3 p-3 rounded-md border border-white/15">
-    <a href={`#/p/${value.id}`} class="grow basis-48 min-w-0 flex items-center gap-3 hover:text-white">
+    <a href={`/page/${value.id}`} class="grow basis-48 min-w-0 flex items-center gap-3 hover:text-white">
       <span class="w-9 h-9 shrink-0 rounded-md bg-white/5 flex items-center justify-center">📄</span>
       <span class="min-w-0">
         <span class="block font-medium truncate">{value.name}</span>

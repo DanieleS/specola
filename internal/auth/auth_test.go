@@ -8,7 +8,7 @@ func TestSafeNext(t *testing.T) {
 		"/":                    "/",
 		"/app/abc/":            "/app/abc/",
 		"/view/x?v=2":          "/view/x?v=2",
-		"/#/p/abc":             "/#/p/abc",
+		"/page/abc":            "/page/abc",
 		"//evil.example":       "/",
 		"/\\evil.example":      "/",
 		"https://evil.example": "/",

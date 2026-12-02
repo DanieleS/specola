@@ -103,7 +103,7 @@ func personalSection(baseURL string, p *store.Preferences, who string) string {
 	}
 	if p.StyleRef != nil {
 		fmt.Fprintf(&b, "- Style reference: the page %q (id %s, version %d, %s): take colours, typography and components from it; read it with get_page.\n",
-			p.StyleRef.Name, p.StyleRef.ID, p.StyleRef.Version, baseURL+"/#/p/"+p.StyleRef.ID)
+			p.StyleRef.Name, p.StyleRef.ID, p.StyleRef.Version, baseURL+"/page/"+p.StyleRef.ID)
 	}
 	if p.Text != "" {
 		b.WriteString("- Stack and style, in the user's words (Markdown), between the markers:\n")

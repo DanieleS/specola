@@ -30,7 +30,7 @@ user preferences.
 ## Where they are edited (UI)
 
 - **User preferences**: a "Preferences" link in the header, next to Logout
-  (`web/src/App.svelte`), opening `#/settings` with the form of the mockup's
+  (`web/src/App.svelte`), opening `/settings` with the form of the mockup's
   first board.
 - **Folder conventions** (owners only, as for sharing):
   - a "Conventions…" item in a folder card's ⋯ menu, next to Rename, Move…

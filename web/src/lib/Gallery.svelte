@@ -1,51 +1,27 @@
-<script lang="ts" module>
-  import type { Role } from "./api";
-
-  type Tab = "mine" | "favorites" | "shared" | "offline" | "archived";
-  type Crumb = { id: string | null; name: string; role: Role };
-
-  const homes: Record<Tab, Crumb> = {
-    mine: { id: null, name: "Home", role: "owner" },
-    favorites: { id: null, name: "Favorites", role: "viewer" },
-    shared: { id: null, name: "Shared with me", role: "viewer" },
-    offline: { id: null, name: "Offline", role: "viewer" },
-    archived: { id: null, name: "Archived", role: "owner" },
-  };
-
-  // Where the gallery was, kept per browser tab so that going back from a page,
-  // or reloading, returns to the same folder.
-  const SAVED_KEY = "specola:gallery";
-  type Saved = { tab: Tab; stack: Crumb[] };
-
-  function loadSaved(): Saved {
-    try {
-      const v = JSON.parse(sessionStorage.getItem(SAVED_KEY) ?? "null");
-      if (v && v.tab in homes && Array.isArray(v.stack) && v.stack.length > 0) return v;
-    } catch {
-      // Storage unavailable or corrupt: start at Home.
-    }
-    return { tab: "mine", stack: [homes.mine] };
-  }
-
-  function save(v: Saved) {
-    try {
-      sessionStorage.setItem(SAVED_KEY, JSON.stringify(v));
-    } catch {
-      // Not essential.
-    }
-  }
-</script>
-
 <script lang="ts">
-  import { api, type SearchResult, type TreeItem } from "./api";
+  import { api, HttpError, type SearchResult, type TreeItem } from "./api";
   import ConventionsDialog from "./ConventionsDialog.svelte";
   import MoveDialog from "./MoveDialog.svelte";
   import * as offline from "./offline.svelte";
+  import { untrack } from "svelte";
   import ShareDialog from "./ShareDialog.svelte";
+  import { nav, navigate as go } from "./router.svelte";
+  import {
+    galleryHref,
+    homes,
+    parseGalleryPath,
+    rememberGallery,
+    savedLoc,
+    type Crumb,
+    type GalleryLoc,
+    type Tab,
+  } from "./gallerynav";
 
-  const initial = loadSaved();
-  let tab = $state<Tab>(initial.tab);
-  let stack = $state<Crumb[]>(initial.stack);
+  let tab = $state<Tab>("mine");
+  let stack = $state<Crumb[]>([homes.mine]);
+  // A folder link opened fresh: its trail is being looked up.
+  let resolving = $state(false);
+  let resolveError = $state("");
   let items = $state<TreeItem[]>([]);
   let loading = $state(true);
   let error = $state("");
@@ -58,7 +34,57 @@
   // Top-level lists (favorites, shared, archived) aren't folders you can add to.
   let canEdit = $derived(offline.net.online && (here.id !== null ? here.role !== "viewer" : tab === "mine"));
 
-  $effect(() => save({ tab, stack }));
+  function apply(loc: GalleryLoc) {
+    tab = loc.tab;
+    stack = loc.stack;
+    rememberGallery(galleryHref(loc));
+  }
+
+  // Shows what the URL names, on load and on every navigation: Back and
+  // Forward, links, and moves within the gallery.
+  let syncSeq = 0;
+  function sync() {
+    const at = parseGalleryPath(location.pathname);
+    // Leaving the gallery (a page, the publish form): App shows that.
+    if (!at) return;
+    const seq = ++syncSeq;
+    resolving = false;
+    resolveError = "";
+    if ("tab" in at) return apply({ tab: at.tab, stack: [homes[at.tab]] });
+    const saved = savedLoc(history.state, at.folder);
+    if (saved) return apply(saved);
+    resolving = true;
+    api
+      .folderTrail(at.folder)
+      .then((t) => {
+        if (seq !== syncSeq) return;
+        const home = t.own ? "mine" : "shared";
+        const loc: GalleryLoc = { tab: home, stack: [homes[home], ...t.trail] };
+        apply(loc);
+        history.replaceState({ ...history.state, gallery: loc }, "");
+      })
+      .catch((e) => {
+        if (seq !== syncSeq) return;
+        stack = [homes[tab]];
+        resolveError = !offline.net.online
+          ? "This folder isn't kept on this device. Pages you saved or opened recently are under Offline."
+          : e instanceof HttpError && e.status === 404
+            ? "This folder doesn't exist, or it isn't shared with you."
+            : String(e);
+      })
+      .finally(() => seq === syncSeq && (resolving = false));
+  }
+  $effect(() => {
+    void nav.seq;
+    untrack(sync);
+  });
+
+  // Moves within the gallery, as a new history entry; the trail that led
+  // there goes with it.
+  function navigate(loc: GalleryLoc) {
+    const href = galleryHref(loc);
+    go(href, { state: { gallery: $state.snapshot(loc) }, replace: href === location.pathname });
+  }
 
   function reload() {
     stack = [...stack];
@@ -84,6 +110,7 @@
 
   $effect(() => {
     const crumb = stack[stack.length - 1];
+    if (resolving || resolveError) return;
     if (tab === "offline") {
       items = keptItems;
       loading = false;
@@ -113,18 +140,17 @@
   });
 
   function switchTab(t: Tab) {
-    tab = t;
-    stack = [homes[t]];
+    navigate({ tab: t, stack: [homes[t]] });
   }
 
   function open(it: TreeItem) {
     if (tab === "archived") return;
-    if (it.kind === "folder") stack = [...stack, { id: it.id, name: it.name, role: it.role }];
-    else location.hash = `#/p/${it.id}`;
+    if (it.kind === "folder") navigate({ tab, stack: [...stack, { id: it.id, name: it.name, role: it.role }] });
+    else go(`/page/${it.id}`);
   }
 
   function goTo(i: number) {
-    stack = stack.slice(0, i + 1);
+    if (i < stack.length - 1) navigate({ tab, stack: stack.slice(0, i + 1) });
   }
 
   async function act(fn: () => Promise<unknown>) {
@@ -239,7 +265,7 @@
         {#each results as r (r.id)}
           <li>
             <a
-              href={`#/p/${r.id}`}
+              href={`/page/${r.id}`}
               class="block p-4 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 transition"
             >
               <div class="flex items-center gap-2">
@@ -268,7 +294,7 @@
           <button class="hover:text-white/90 truncate" onclick={() => goTo(i)}>{c.name}</button>
         {/each}
       </nav>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap gap-2" class:hidden={resolving || resolveError}>
         {#if here.id !== null && here.role === "owner" && offline.net.online}
           <button class={btn} onclick={() => here.id && (sharing = { kind: "folder", id: here.id, name: here.name })}
             >Share</button
@@ -281,12 +307,14 @@
         {/if}
         {#if canEdit}
           <button class={btn} onclick={newFolder}>+ Folder</button>
-          <a class={btn} href={here.id ? `#/new/${here.id}` : "#/new"}>+ Page</a>
+          <a class={btn} href={here.id ? `/new/${here.id}` : "/new"}>+ Page</a>
         {/if}
       </div>
     </div>
 
-    {#if loading}
+    {#if resolveError}
+      <p class="text-red-400">{resolveError}</p>
+    {:else if loading || resolving}
       <p class="text-white/40">Loading…</p>
     {:else if error}
       <p class="text-red-400">{error}</p>
@@ -303,7 +331,7 @@
         {:else}
           <p>Nothing here yet.</p>
           {#if canEdit}
-            <a href={here.id ? `#/new/${here.id}` : "#/new"} class="text-amber-400 hover:underline">Publish a page →</a>
+            <a href={here.id ? `/new/${here.id}` : "/new"} class="text-amber-400 hover:underline">Publish a page →</a>
           {/if}
         {/if}
       </div>

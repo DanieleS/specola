@@ -116,7 +116,7 @@ func publishBundle(t *testing.T, ts *httptest.Server, path string, f files, comm
 		URL     string
 	}
 	mustJSON(t, body, &r)
-	if r.URL != "http://test/#/p/"+r.ID && !strings.HasSuffix(r.URL, "/#/p/"+r.ID) {
+	if r.URL != "http://test/page/"+r.ID && !strings.HasSuffix(r.URL, "/page/"+r.ID) {
 		t.Fatalf("commit url = %q", r.URL)
 	}
 	return r.ID, r.Version

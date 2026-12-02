@@ -212,7 +212,7 @@ func (t *tools) caller(ctx context.Context, req *mcp.CallToolRequest) (auth.Iden
 	return id, nil
 }
 
-func (t *tools) pageURL(id string) string { return t.opts.BaseURL + "/#/p/" + id }
+func (t *tools) pageURL(id string) string { return t.opts.BaseURL + "/page/" + id }
 
 // toolError maps store errors to messages an agent can act on.
 func toolError(err error, what string) error {

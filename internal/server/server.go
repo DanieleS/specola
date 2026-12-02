@@ -181,6 +181,7 @@ func New(cfg *config.Config, st *store.Store, a *auth.Auth, tokens mcpauth.Token
 			r.Put("/folders/{id}/conventions", s.handleSetFolderConventions)
 			r.Delete("/folders/{id}/conventions", s.handleDeleteFolderConventions)
 			r.Get("/tree", s.handleTree)
+			r.Get("/folders/{id}", s.handleFolderTrail)
 			r.Post("/folders", s.handleCreateFolder)
 			r.Post("/pages", s.handleCreatePage)
 			r.Get("/pages/{id}", s.handlePageMeta)
@@ -421,6 +422,17 @@ func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+// handleFolderTrail tells where a folder is, so a link to it can show the
+// way there.
+func (s *Server) handleFolderTrail(w http.ResponseWriter, r *http.Request) {
+	t, err := s.st.FolderTrail(r.Context(), subOf(r.Context()), chi.URLParam(r, "id"))
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 type createFolderReq struct {
@@ -875,7 +887,7 @@ func (s *Server) serveView(w http.ResponseWriter, r *http.Request, sub, id, base
 	}
 	sv, err := s.st.ServeVersion(ctx, sub, id, n)
 	if errors.Is(err, store.ErrSuperseded) {
-		writeSuperseded(w, ancestors, s.cfg.AppBaseURL+"/#/p/"+id)
+		writeSuperseded(w, ancestors, s.cfg.AppBaseURL+"/page/"+id)
 		return
 	}
 	if err != nil {
@@ -942,7 +954,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": id, "version": version, "url": s.cfg.AppBaseURL + "/#/p/" + id,
+		"id": id, "version": version, "url": s.cfg.AppBaseURL + "/page/" + id,
 	})
 }
 
