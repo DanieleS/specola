@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const secret = "0123456789abcdef0123456789abcdef"
+
 func TestViewOrigin(t *testing.T) {
 	base := map[string]string{
 		"SPECOLA_DATABASE_URL":   "postgres://x",
@@ -16,11 +18,13 @@ func TestViewOrigin(t *testing.T) {
 		env     map[string]string
 		wantErr string
 	}{
-		"ok":          {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "https://view.example.com/", "SPECOLA_SESSION_SECRET": "s"}},
+		"ok":          {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "https://view.example.com/", "SPECOLA_SESSION_SECRET": secret}},
 		"no secret":   {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "https://view.example.com"}, wantErr: "SESSION_SECRET"},
-		"same host":   {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "https://specola.example.com", "SPECOLA_SESSION_SECRET": "s"}, wantErr: "different host"},
-		"not origin":  {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "view.example.com", "SPECOLA_SESSION_SECRET": "s"}, wantErr: "not an http(s) origin"},
+		"same host":   {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "https://specola.example.com", "SPECOLA_SESSION_SECRET": secret}, wantErr: "different host"},
+		"not origin":  {env: map[string]string{"SPECOLA_VIEW_ORIGIN": "view.example.com", "SPECOLA_SESSION_SECRET": secret}, wantErr: "not an http(s) origin"},
 		"unset is ok": {env: map[string]string{}},
+		"short":       {env: map[string]string{"SPECOLA_SESSION_SECRET": "s"}, wantErr: "at least 32"},
+		"placeholder": {env: map[string]string{"SPECOLA_SESSION_SECRET": "CHANGEME"}, wantErr: "at least 32"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range base {

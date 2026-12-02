@@ -79,6 +79,9 @@ type Config struct {
 	TestClockOffset time.Duration
 }
 
+// minSessionSecret is the shortest SPECOLA_SESSION_SECRET accepted.
+const minSessionSecret = 32
+
 func Load() (*Config, error) {
 	c := &Config{
 		ListenAddr:        env("SPECOLA_LISTEN", ":8080"),
@@ -116,6 +119,11 @@ func Load() (*Config, error) {
 	// Own OIDC login needs a secret to sign the session cookie.
 	if c.UsesOwnOIDC() && c.SessionSecret == "" {
 		return nil, fmt.Errorf("SPECOLA_SESSION_SECRET is required for OIDC login")
+	}
+	// It signs every session and view token: a guessable one lets anyone
+	// who holds a cookie work it out and sign in as anybody.
+	if c.SessionSecret != "" && (len(c.SessionSecret) < minSessionSecret || c.SessionSecret == "CHANGEME") {
+		return nil, fmt.Errorf("SPECOLA_SESSION_SECRET must be at least %d random characters (e.g. openssl rand -base64 48)", minSessionSecret)
 	}
 	if c.ViewOrigin != "" {
 		if c.SessionSecret == "" {
