@@ -574,6 +574,26 @@ describe('maintenance takes the page offline', () => {
 });
 
 describe('export and import', () => {
+  // The runner reads the index itself, synchronously: a view in its place
+  // that never ends must not stop the runner, and every page with it.
+  test('a view in place of the file index does not hang the runner', () =>
+    withRunner({}, async (r) => {
+      const page = pageOf(r, 'x-view');
+      assert.equal((await page.put('ok.txt', Buffer.from('fine'), 'text/plain')).status, 200);
+      const db = new DatabaseSync(path.join(r.dataDir, 'pages', 'x-view', 'files.sqlite'));
+      db.exec(`DROP TABLE files;
+        CREATE VIEW files AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)
+          SELECT 'k' AS key, 'x' AS sha256, i AS size, 't' AS content_type, 'u' AS updated_at FROM n`);
+      db.close();
+      const headers = { authorization: `Bearer ${TOKEN}` };
+      const signal = AbortSignal.timeout(20_000);
+      const exp = await fetch(`${r.url}/pages/x-view/export`, { headers, signal });
+      assert.equal(exp.status, 200);
+      await exp.arrayBuffer();
+      assert.equal((await fetch(`${r.url}/pages/x-view/data`, { headers, signal })).status, 200);
+      assert.equal((await fetch(`${r.url}/health`, { headers, signal })).status, 200);
+    }));
+
   // The index is the page's own file, so its rows are input: a sha256 that
   // is a path, or a key that climbs, must not reach the zip.
   test('an export leaves out index rows that are not what ctx.files writes', () =>

@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { RunnerError } from './errors.js';
 import { DATA_DIR, USER_DB, copyData, dirBytes, sqliteCheck, vacuumCopy, writeIndex } from './snapshot.js';
 import { contentTypeProblem } from './worker/files.mjs';
+import { hasFilesTable } from './worker/usage.mjs';
 import { pathProblem } from './worker/paths.mjs';
 import { ZipError, entryData, readZip, zipStream } from './zip.js';
 
@@ -75,7 +76,8 @@ export async function prepareExport(pageDir, pin) {
     await vacuumCopy(path.join(pageDir, 'files.sqlite'), path.join(pin, 'files.sqlite'));
     const db = new DatabaseSync(path.join(pin, 'files.sqlite'), { readOnly: true });
     try {
-      rows = db.prepare('SELECT key, content_type AS contentType, size, sha256 FROM files ORDER BY key').all();
+      // Not a view the page's code put in its place (usage.mjs).
+      if (hasFilesTable(db)) rows = db.prepare('SELECT key, content_type AS contentType, size, sha256 FROM files ORDER BY key').all();
     } finally {
       db.close();
     }
