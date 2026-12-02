@@ -98,6 +98,14 @@ func CheckIcon(b []byte) (int, error) {
 	if len(b) > MaxIconBytes {
 		return 0, fmt.Errorf("the icon can be at most %d KB", MaxIconBytes>>10)
 	}
+	// The header first: decoding allocates what it declares.
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return 0, fmt.Errorf("the icon must be a PNG image (%v)", err)
+	}
+	if cfg.Width > MaxIconSize || cfg.Height > MaxIconSize {
+		return 0, fmt.Errorf("the icon can be at most %d × %d; it is %d × %d", MaxIconSize, MaxIconSize, cfg.Width, cfg.Height)
+	}
 	img, err := png.Decode(bytes.NewReader(b))
 	if err != nil {
 		return 0, fmt.Errorf("the icon must be a PNG image (%v)", err)

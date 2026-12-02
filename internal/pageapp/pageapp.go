@@ -26,6 +26,8 @@ const (
 	// MaxIconBytes and MinIconSize bound an uploaded icon: a square PNG.
 	MaxIconBytes = 1 << 20
 	MinIconSize  = 512
+	// MaxIconSize bounds what is decoded: a small file can claim any size.
+	MaxIconSize = 4096
 )
 
 // Displays and Orientations are the values an author may choose.

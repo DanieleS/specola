@@ -942,6 +942,12 @@ const maxUploadBytes = 64 << 20
 
 // handleUpload redeems an upload grant with the raw HTML request body.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	// The token first: anyone can send this request, and the body is read
+	// into memory.
+	if err := s.st.CheckUploadGrant(r.Context(), chi.URLParam(r, "token")); err != nil {
+		httpError(w, err)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUploadBytes))
 	if err != nil {
 		http.Error(w, "body too large or unreadable", http.StatusRequestEntityTooLarge)

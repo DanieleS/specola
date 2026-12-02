@@ -86,6 +86,10 @@ func (s *Store) SetAppSettings(ctx context.Context, sub, id string, c AppSetting
 // SetAppIcon makes png (checked by pageapp.CheckIcon) the icon of a page sub
 // can edit, kept as a bundle blob.
 func (s *Store) SetAppIcon(ctx context.Context, sub, id string, png []byte, maskable *bool) (pageapp.Settings, error) {
+	// Access first (and again in the transaction): decoding costs memory.
+	if err := checkPage(ctx, s.pool, id, sub, RoleEditor); err != nil {
+		return pageapp.Settings{}, err
+	}
 	size, err := pageapp.CheckIcon(png)
 	if err != nil {
 		return pageapp.Settings{}, &ErrInvalid{err.Error()}
