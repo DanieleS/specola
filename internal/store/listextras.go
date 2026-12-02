@@ -244,7 +244,11 @@ func (s *Store) InheritedShares(ctx context.Context, sub string, kind ItemKind, 
 		  ORDER BY e.subject_sub, c.depth
 		)
 		SELECT n.subject_sub, COALESCE(u.email, ''), COALESCE(u.name, ''),
-		       CASE n.role WHEN 'EDITOR' THEN 2 ELSE 1 END, n.created_at, n.id::text, n.name
+		       CASE n.role WHEN 'EDITOR' THEN 2 ELSE 1 END, n.created_at,
+		       -- Who sees the item is its owner's to know; a folder above
+		       -- it that the owner can't see stays unnamed.
+		       CASE WHEN folder_access($2, n.id) > 0 THEN n.id::text ELSE '' END,
+		       CASE WHEN folder_access($2, n.id) > 0 THEN n.name ELSE '…' END
 		FROM nearest n LEFT JOIN app_user u ON u.sub = n.subject_sub
 		ORDER BY n.depth, n.created_at`, id, sub)
 	if err != nil {

@@ -397,6 +397,15 @@ func (t *tools) pageBackend(ctx context.Context, sub, id string) (*pageBackend, 
 		return nil, nil
 	}
 	pb := &pageBackend{Manifest: bt.Manifest}
+	// A viewer gets what calling the backend takes (its public routes and
+	// topics), not how it is built: secret names, egress hosts, schedules
+	// and dependencies are for those who can change the page, as in the
+	// web UI.
+	if bt.Role < store.RoleEditor {
+		m := *bt.Manifest
+		m.Egress, m.Secrets, m.Cron, m.Dependencies = []string{}, []string{}, []backend.CronJob{}, map[string]string{}
+		pb.Manifest = &m
+	}
 	// As GET /api/pages/{id}'s backendSecretsMissing: for those who can
 	// change the page.
 	if bt.Role >= store.RoleEditor {

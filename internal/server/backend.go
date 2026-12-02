@@ -41,6 +41,12 @@ const (
 	maxBackendBody = 25 << 20
 	// maxCallsPerUserPage bounds the calls one user has running on one page.
 	maxCallsPerUserPage = 8
+	// maxStreamsPerUserPage bounds the event streams one user (or one
+	// address, on a public link) holds open on one page, and
+	// maxStreamsPerLink those of everyone on one public link: each is a
+	// connection held for as long as the client likes.
+	maxStreamsPerUserPage = 8
+	maxStreamsPerLink     = 500
 	// maxCallTime bounds a call, streaming included.
 	maxCallTime = 5 * time.Minute
 )
