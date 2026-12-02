@@ -84,5 +84,19 @@ func (s *Store) Search(ctx context.Context, sub, q string, limit int) ([]SearchR
 		res.Snippet = safeSnippet(res.Snippet)
 		out = append(out, res)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	items := make([]TreeItem, len(out))
+	for i := range out {
+		items[i] = out[i].TreeItem
+	}
+	if err := markExtras(ctx, s.pool, sub, items); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].TreeItem = items[i]
+	}
+	return out, nil
 }

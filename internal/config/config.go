@@ -43,6 +43,13 @@ type Config struct {
 	// Host. Viewing is authorized by short-lived signed tokens.
 	ViewOrigin string
 
+	// LocalesDir, when set, is a directory of translations that add to or
+	// override the ones built into the web app: <lang>.json files of ICU
+	// messages, keyed as web/src/locales/en.json is
+	// (SPECOLA_LOCALES_DIR). Read on each request, so editing a file needs
+	// no restart.
+	LocalesDir string
+
 	// DevAuthEmail bypasses auth entirely and treats every request as this
 	// user. For local development only; never set in production.
 	DevAuthEmail string
@@ -90,6 +97,7 @@ func Load() (*Config, error) {
 		OIDCClientSecret:  env("SPECOLA_OIDC_CLIENT_SECRET", os.Getenv("SPECOLA_LOGTO_APP_SECRET")),
 		TrustedUserHeader: os.Getenv("SPECOLA_TRUSTED_USER_HEADER"),
 		DevAuthEmail:      os.Getenv("SPECOLA_DEV_AUTH_EMAIL"),
+		LocalesDir:        strings.TrimSpace(os.Getenv("SPECOLA_LOCALES_DIR")),
 		ViewOrigin:        strings.TrimRight(os.Getenv("SPECOLA_VIEW_ORIGIN"), "/"),
 		TrustForwarded:    os.Getenv("SPECOLA_TRUST_FORWARDED") == "1",
 	}
@@ -109,6 +117,11 @@ func Load() (*Config, error) {
 	c.MCPResource = env("SPECOLA_MCP_RESOURCE", c.AppBaseURL+"/mcp")
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("SPECOLA_DATABASE_URL is required")
+	}
+	if c.LocalesDir != "" {
+		if fi, err := os.Stat(c.LocalesDir); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("SPECOLA_LOCALES_DIR %q is not a directory", c.LocalesDir)
+		}
 	}
 	if c.TrustedUserHeader == "" && !c.OIDCConfigured() && c.DevAuthEmail == "" {
 		return nil, fmt.Errorf("configure one auth mode: SPECOLA_TRUSTED_USER_HEADER, SPECOLA_OIDC_* or SPECOLA_DEV_AUTH_EMAIL")

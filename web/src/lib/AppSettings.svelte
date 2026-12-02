@@ -3,6 +3,8 @@
   // settings"): name, colors, display and icon, for the page's editors.
   // Every field left empty takes its default, shown as the placeholder.
   import { api, type AppDisplay, type AppOrientation, type AppSettings } from "./api";
+  import { t } from "./i18n.svelte";
+  import Dialog from "./ui/Dialog.svelte";
 
   let { id, onclose }: { id: string; onclose: () => void } = $props();
 
@@ -72,140 +74,181 @@
   }
 
   const close = () => !busy && onclose();
-  const field = "mt-1 w-full rounded-md bg-black/30 border border-white/15 px-3 py-1.5 text-sm focus:outline-none focus:border-white/40";
   const hex = /^#[0-9a-fA-F]{6}$/;
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && close()} />
+<Dialog title={t("appSettings.title")} onclose={close} locked={busy} attrs={{ "data-app-settings": true }}>
+  <p class="dim small">{t("appSettings.intro")}</p>
 
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-  role="presentation"
-  onclick={(e) => e.target === e.currentTarget && close()}
->
-  <div
-    class="w-full max-w-lg max-h-full overflow-y-auto rounded-lg border border-white/10 bg-[#12151c] p-5 shadow-xl"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="app-settings-title"
-    data-app-settings
-  >
-    <div class="flex items-center justify-between gap-3 mb-1">
-      <h2 id="app-settings-title" class="font-semibold">App</h2>
-      <button type="button" class="text-white/50 hover:text-white/90" aria-label="Close" onclick={close}>✕</button>
-    </div>
-    <p class="text-xs text-white/50 mb-4">
-      How this page looks once installed as an app, by anyone who can see it and through its public links. Leave a field empty for
-      its default.
-    </p>
-
-    {#if !app}
-      <p class="text-sm text-white/50">{error || "Loading…"}</p>
-    {:else}
-      {@const a = app}
-      <div class="flex items-center gap-4 mb-4">
-        <img src={a.effective.icon} alt="The app's icon" width="64" height="64" class="w-16 h-16 rounded-xl" />
-        {#if a.effective.iconMaskable}
-          <img
-            src={a.effective.icon}
-            alt="The app's icon, masked as Android shows it"
-            width="64"
-            height="64"
-            class="w-16 h-16"
-            style="clip-path: circle(40% at 50% 50%);"
-          />
-        {/if}
-        <div class="min-w-0 text-sm">
-          <div class="font-medium truncate">{a.effective.name}</div>
-          <div class="text-white/50 truncate">{a.effective.shortName} · {a.effective.display}</div>
-          {#if a.canEdit}
-            <div class="mt-1 flex flex-wrap gap-x-3 text-xs">
-              <label class="text-amber-400 hover:text-amber-300 cursor-pointer">
-                Upload icon…
-                <input type="file" accept="image/png" class="sr-only" disabled={busy} onchange={upload} data-app-icon-input />
-              </label>
-              {#if a.settings.icon}
-                <button type="button" class="text-white/60 hover:text-white" disabled={busy} onclick={() => act(() => api.deleteAppIcon(id))}
-                  >Use the generated icon</button
-                >
-              {/if}
-            </div>
-            <p class="text-[11px] text-white/40 mt-1">A square PNG, at least 512 × 512, up to 1 MB.</p>
-          {/if}
-        </div>
-      </div>
-
-      <form onsubmit={save} class="space-y-3 text-sm">
-        <fieldset disabled={!a.canEdit || busy} class="space-y-3">
-          <label class="block">
-            <span class="text-white/60">Name</span>
-            <input bind:value={name} maxlength="60" placeholder={a.effective.name} class={field} data-app-name />
-          </label>
-          <label class="block">
-            <span class="text-white/60">Short name <span class="text-white/40">(under the icon, up to 12 characters)</span></span>
-            <input bind:value={shortName} maxlength="12" placeholder={a.effective.shortName} class={field} />
-          </label>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label class="block">
-              <span class="text-white/60">Display</span>
-              <select bind:value={display} class={field}>
-                <option value="">Default (standalone)</option>
-                <option value="standalone">Standalone: its own window</option>
-                <option value="fullscreen">Full screen</option>
-                <option value="minimal-ui">Minimal browser controls</option>
-              </select>
+  {#if !app}
+    <p class="muted">{error || t("common.loading")}</p>
+  {:else}
+    {@const a = app}
+    <div class="icon-row">
+      <img src={a.effective.icon} alt={t("appSettings.iconAlt")} width="64" height="64" class="ic" />
+      {#if a.effective.iconMaskable}
+        <img src={a.effective.icon} alt={t("appSettings.iconMaskedAlt")} width="64" height="64" class="ic masked" />
+      {/if}
+      <div class="who">
+        <div class="truncate name">{a.effective.name}</div>
+        <div class="truncate muted">{a.effective.shortName} · {a.effective.display}</div>
+        {#if a.canEdit}
+          <div class="ic-acts">
+            <label class="link upload">
+              {t("appSettings.uploadIcon")}
+              <input type="file" accept="image/png" class="sr-only" disabled={busy} onchange={upload} data-app-icon-input />
             </label>
-            <label class="block">
-              <span class="text-white/60">Orientation</span>
-              <select bind:value={orientation} class={field}>
-                <option value="">Any</option>
-                <option value="portrait">Portrait</option>
-                <option value="landscape">Landscape</option>
-              </select>
-            </label>
-            {#each [{ label: "Theme color", get: () => themeColor, set: (v: string) => (themeColor = v), ph: a.effective.themeColor }, { label: "Background color", get: () => backgroundColor, set: (v: string) => (backgroundColor = v), ph: a.effective.backgroundColor }] as c (c.label)}
-              <label class="block">
-                <span class="text-white/60">{c.label}</span>
-                <span class="mt-1 flex gap-2">
-                  <input
-                    type="color"
-                    value={hex.test(c.get()) ? c.get() : c.ph}
-                    oninput={(e) => c.set(e.currentTarget.value)}
-                    class="h-8 w-10 rounded bg-transparent border border-white/15"
-                    aria-label="{c.label}: pick"
-                  />
-                  <input value={c.get()} oninput={(e) => c.set(e.currentTarget.value)} placeholder={c.ph} maxlength="7" class="{field} mt-0" />
-                </span>
-              </label>
-            {/each}
+            {#if a.settings.icon}
+              <button type="button" class="link" disabled={busy} onclick={() => act(() => api.deleteAppIcon(id))}>{t("appSettings.generated")}</button>
+            {/if}
           </div>
-          <label class="flex items-start gap-2">
-            <input type="checkbox" bind:checked={iconMaskable} class="mt-1 accent-amber-500" />
-            <span class="text-white/80"
-              >The uploaded icon is maskable <span class="text-white/40">(its content stays in the central 80%, so Android may crop it to a circle)</span></span
-            >
+          <p class="dim tiny">{t("appSettings.iconHint")}</p>
+        {/if}
+      </div>
+    </div>
+
+    <form id="app-form" onsubmit={save} class="form">
+      <fieldset disabled={!a.canEdit || busy}>
+        <label class="field">
+          <span>{t("appSettings.name")}</span>
+          <input class="input" bind:value={name} maxlength="60" placeholder={a.effective.name} data-app-name />
+        </label>
+        <label class="field">
+          <span>{t("appSettings.shortName")} <span class="dim">{t("appSettings.shortNameHint")}</span></span>
+          <input class="input" bind:value={shortName} maxlength="12" placeholder={a.effective.shortName} />
+        </label>
+        <div class="grid">
+          <label class="field">
+            <span>{t("appSettings.display")}</span>
+            <select class="select" bind:value={display}>
+              <option value="">{t("appSettings.displayDefault")}</option>
+              <option value="standalone">{t("appSettings.standalone")}</option>
+              <option value="fullscreen">{t("appSettings.fullscreen")}</option>
+              <option value="minimal-ui">{t("appSettings.minimal")}</option>
+            </select>
           </label>
-        </fieldset>
-
-        {#if error}<p class="text-red-400 break-words" role="alert">{error}</p>{/if}
-        {#if saved && !error}<p class="text-emerald-300/80" role="status">Saved. Installed apps pick it up when they next update.</p>{/if}
-
-        <div class="flex items-center justify-between gap-3 pt-1">
-          {#if a.canEdit}
-            <button type="button" class="text-white/60 hover:text-white" disabled={busy} onclick={() => act(() => api.resetApp(id))}
-              >Reset everything</button
-            >
-            <button
-              type="submit"
-              disabled={busy}
-              class="px-3 py-1.5 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400 disabled:opacity-40"
-              data-app-save>{busy ? "Saving…" : "Save"}</button
-            >
-          {:else}
-            <span class="text-white/40">Only the page's editors change these.</span>
-          {/if}
+          <label class="field">
+            <span>{t("appSettings.orientation")}</span>
+            <select class="select" bind:value={orientation}>
+              <option value="">{t("appSettings.any")}</option>
+              <option value="portrait">{t("appSettings.portrait")}</option>
+              <option value="landscape">{t("appSettings.landscape")}</option>
+            </select>
+          </label>
+          {#each [{ label: t("appSettings.themeColor"), get: () => themeColor, set: (v: string) => (themeColor = v), ph: a.effective.themeColor }, { label: t("appSettings.backgroundColor"), get: () => backgroundColor, set: (v: string) => (backgroundColor = v), ph: a.effective.backgroundColor }] as c (c.label)}
+            <label class="field">
+              <span>{c.label}</span>
+              <span class="color">
+                <input
+                  type="color"
+                  value={hex.test(c.get()) ? c.get() : c.ph}
+                  oninput={(e) => c.set(e.currentTarget.value)}
+                  aria-label={t("appSettings.pick", { what: c.label })}
+                />
+                <input class="input grow" value={c.get()} oninput={(e) => c.set(e.currentTarget.value)} placeholder={c.ph} maxlength="7" />
+              </span>
+            </label>
+          {/each}
         </div>
-      </form>
+        <label class="check">
+          <input type="checkbox" bind:checked={iconMaskable} />
+          <span>{t("appSettings.maskable")} <span class="dim">{t("appSettings.maskableHint")}</span></span>
+        </label>
+      </fieldset>
+
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if saved && !error}<p class="ok" role="status">{t("appSettings.saved")}</p>{/if}
+    </form>
+  {/if}
+
+  {#snippet footer()}
+    {#if app?.canEdit}
+      <button type="button" class="btn quiet" disabled={busy} onclick={() => act(() => api.resetApp(id))}>{t("appSettings.reset")}</button>
+      <span class="sp"></span>
+      <button type="submit" form="app-form" disabled={busy} class="btn primary" data-app-save>{busy ? t("viewer.saving") : t("common.save")}</button>
+    {:else if app}
+      <span class="dim">{t("appSettings.editorsOnly")}</span>
     {/if}
-  </div>
-</div>
+  {/snippet}
+</Dialog>
+
+<style>
+  .small {
+    font-size: var(--fs-xs);
+  }
+  .tiny {
+    font-size: 11px;
+  }
+  .icon-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .ic {
+    inline-size: 64px;
+    block-size: 64px;
+    border-radius: 14px;
+    flex: none;
+  }
+  .ic.masked {
+    border-radius: 0;
+    clip-path: circle(40% at 50% 50%);
+  }
+  .who {
+    min-inline-size: 0;
+    font-size: var(--fs-sm);
+    display: grid;
+    gap: 2px;
+  }
+  .name {
+    font-weight: 500;
+  }
+  .ic-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: var(--fs-xs);
+    margin-block-start: 4px;
+  }
+  .upload {
+    cursor: pointer;
+  }
+  .form,
+  fieldset {
+    display: grid;
+    gap: 12px;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+  }
+  .color {
+    display: flex;
+    gap: 8px;
+  }
+  .color input[type="color"] {
+    inline-size: 40px;
+    block-size: 34px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-2);
+    background: transparent;
+    padding: 2px;
+    flex: none;
+  }
+  .grow {
+    flex: 1;
+  }
+  .ok {
+    color: var(--ok);
+  }
+  .sp {
+    flex: 1;
+  }
+</style>

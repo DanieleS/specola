@@ -19,6 +19,21 @@ export type TreeItem = {
    * On a folder, the first purge among the pages inside it.
    */
   backendPurgeAt?: string;
+} & SharingSummary;
+
+/**
+ * Who else sees an item, as the gallery shows it. people, peopleNames,
+ * public and linkViews are told to the item's owners only; owner names who
+ * made an item the caller doesn't own.
+ */
+export type SharingSummary = {
+  people?: number;
+  peopleNames?: string[];
+  public?: boolean;
+  linkViews?: number;
+  owner?: string;
+  /** The hash of a page's thumbnail, if it has one (GET /api/pages/{id}/thumbnail?h=). */
+  thumb?: string;
 };
 
 export type PageMeta = {
@@ -52,7 +67,9 @@ export type PageMeta = {
   backendSecretsMissing?: string[];
   /** Set when this is a copy kept by the service worker, read offline. */
   offline?: boolean;
-};
+  /** The version the page's thumbnail was taken of. */
+  thumbVersion?: number;
+} & Omit<SharingSummary, "public">;
 
 export type Share = {
   sub: string;
@@ -63,6 +80,9 @@ export type Share = {
 };
 
 /** A link that shows a page to anyone holding it, without signing in. */
+/** A share on a folder above an item: the person sees the item through it. */
+export type InheritedShare = Share & { folderId: string; folderName: string };
+
 export type PublicLink = {
   id: string;
   /** Pinned to this version; follows the current one when absent. */
@@ -287,48 +307,14 @@ export class HttpError extends Error {
   }
 }
 
-// What the backend data routes' codes mean to the person who clicked
-// (docs/page-backends.md, "Wire formats for data"). The others say the
-// server's own message.
-const backendCodes: Record<string, string> = {
-  "backend-disabled": "Page backends are not enabled on this instance.",
-  "backend-unavailable": "The backend runner is not available right now. Try again in a moment.",
-  "backend-timeout": "The backend runner took too long to answer. Try again in a moment.",
-  "backend-crashed": "The backend runner failed before answering. Try again in a moment.",
-  "too-many-snapshots": "This page already has 10 manual snapshots: delete one to take another.",
-  "snapshot-quota": "This page's snapshots are over their quota: delete manual snapshots to make room.",
-  "not-manual": "Only manual snapshots can be deleted; the automatic ones go by themselves.",
-  "no-data": "You have no data on this page.",
-  "body-too-large": "The file is too large: an import can be at most 1 GiB.",
-};
-
-/** A readable sentence for an error of a backend data call. */
-export function backendErrorMessage(e: unknown): string {
-  if (e instanceof HttpError) {
-    if (e.code === "bad-import") return `This file can't be imported: ${e.detail.trim().replace(/[.]?$/, ".")}`;
-    if (backendCodes[e.code]) return backendCodes[e.code];
-    // forbidden says who may ("only the page's owners can …"), and the rest
-    // say what is wrong: as a sentence.
-    return sentence(e.detail) || `The server answered ${e.status}.`;
+/**
+ * An upload that didn't reach the server: its connection failed, or it was
+ * cancelled. errors.ts says it in words.
+ */
+export class UploadError extends Error {
+  constructor(readonly kind: "failed" | "cancelled") {
+    super(`upload ${kind}`);
   }
-  if (e instanceof Unauthorized) return "You're signed out. Sign in again and retry.";
-  return e instanceof Error ? e.message : String(e);
-}
-
-const sentence = (t: string) => {
-  t = t.trim();
-  return t && t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
-};
-
-/** Bytes in the units people read: 1.5 MB, 2 GB. */
-export function formatBytes(n: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return i === 0 ? `${n} B` : `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
 }
 
 /** Set by the service worker on an API response served from its cache. */
@@ -373,8 +359,8 @@ function upload<T>(url: string, body: Blob, onProgress?: (fraction: number) => v
     x.withCredentials = true;
     x.setRequestHeader("Content-Type", "application/zip");
     if (onProgress) x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    x.onerror = () => reject(new Error("The upload failed: check the connection and try again."));
-    x.onabort = () => reject(new Error("The upload was cancelled."));
+    x.onerror = () => reject(new UploadError("failed"));
+    x.onabort = () => reject(new UploadError("cancelled"));
     x.onload = () => {
       const res = new Response(x.status === 204 ? null : x.responseText, {
         status: x.status,
@@ -472,6 +458,18 @@ export const api = {
   unarchive: (kind: ItemKind, id: string) => req<void>("POST", `/api/${kind}s/${id}/unarchive`),
   search: (q: string) => req<SearchResult[]>("GET", `/api/search?q=${encodeURIComponent(q)}`),
   shares: (kind: ItemKind, id: string) => req<Share[]>("GET", aclPath(kind, id)),
+  inheritedShares: (kind: ItemKind, id: string) => req<InheritedShare[]>("GET", aclPath(kind, id) + "/inherited"),
+  /** Stores the picture of a page version (owners and editors); answers its hash. */
+  setThumbnail: async (id: string, version: number, img: Blob) => {
+    const res = await fetch(`/api/pages/${id}/versions/${version}/thumbnail`, {
+      method: "PUT",
+      headers: { "Content-Type": img.type || "image/png" },
+      body: img,
+      credentials: "same-origin",
+    });
+    if (!res.ok) await fail(res);
+    return (await res.json()) as { thumb: string };
+  },
   share: (kind: ItemKind, id: string, email: string, role: Share["role"]) =>
     req<void>("PUT", aclPath(kind, id), { email, role }),
   setShareRole: (kind: ItemKind, id: string, sub: string, role: Share["role"]) =>

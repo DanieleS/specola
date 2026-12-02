@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import {
     api,
-    backendErrorMessage,
     secretsMissing,
     Unauthorized,
     type PageMeta,
@@ -11,9 +10,18 @@
   } from "./api";
   import BackendPanel, { type BackendTab } from "./BackendPanel.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { backendErrorMessage } from "./errors";
   import { backends, refreshBackends } from "./backends.svelte";
   import * as offline from "./offline.svelte";
   import { lastGalleryHref } from "./gallerynav";
+  import { fmtBytes, fmtDate, fmtDateTime, fmtRelative, t } from "./i18n.svelte";
+  import { archiveItem, changed, copyLink as copyItemLink, library, markSeen, toggleFavorite as toggleFav } from "./library.svelte";
+  import { navigate } from "./router.svelte";
+  import { captureThumbnail } from "./thumbnail";
+  import Icon from "./ui/Icon.svelte";
+  import Menu, { type MenuItem } from "./ui/Menu.svelte";
+  import ShareSummary from "./ui/ShareSummary.svelte";
+  import { toast, toastError } from "./ui/toast.svelte";
   import AppSettings from "./AppSettings.svelte";
   import PageFrame, { viewSrc } from "./PageFrame.svelte";
   import ShareDialog from "./ShareDialog.svelte";
@@ -35,7 +43,6 @@
   let versions = $state<VersionInfo[]>([]);
   let viewing = $state<number | null>(null); // an older version, or null for current
   let busy = $state(false);
-  let copied = $state(false);
   // A backend call was refused because a newer version is current.
   let superseded = $state(false);
   // Restoring a version whose data was kept: asks whether to restore it too.
@@ -218,207 +225,271 @@
       await api.restoreSnapshot(id, a.snap.id);
       reloads++;
     } catch (e) {
-      dataFailed = `Version ${a.from} is restored as v${v}, but its data couldn't be restored: ${backendErrorMessage(e)} The data is as it was; its snapshot can be restored from the Backend panel.`;
+      dataFailed = t("viewer.dataNotRestored", { from: a.from, v, why: backendErrorMessage(e) });
     }
   }
 
   async function toggleFavorite() {
     if (!meta) return;
-    const on = !meta.favorite;
-    meta.favorite = on;
-    try {
-      await api.setFavorite("page", id, on);
-    } catch (e) {
-      if (meta) meta.favorite = !on;
-      error = e instanceof Error ? e.message : String(e);
-    }
+    starPop = false;
+    requestAnimationFrame(() => (starPop = true));
+    await toggleFav({ kind: "page", id, name: meta.name, get favorite() { return meta?.favorite; }, set favorite(v) { if (meta) meta.favorite = !!v; } });
   }
 
-  async function copyLink() {
-    const url = `${location.origin}/page/${id}`;
+  const copyLink = () => copyItemLink({ kind: "page", id });
+
+  // A phone: some of the header's buttons move into the menu.
+  let narrow = $state(matchMedia("(max-width: 860px)").matches);
+  $effect(() => {
+    const mq = matchMedia("(max-width: 860px)");
+    const on = () => (narrow = mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  });
+
+  // Focus: the header steps aside, a small pill stays.
+  let focus = $state(false);
+  let starPop = $state(false);
+  let menuBtn = $state<HTMLButtonElement>();
+  let menuOpen = $state(false);
+
+  // A thumbnail: when an owner or editor opens the current version online
+  // and it has none of its own yet (or asked for a new one).
+  let wantThumb = $state(false);
+  let capturing = false;
+  async function framed(frame: HTMLIFrameElement) {
+    const m = meta;
+    if (!m || capturing || readOffline || shown !== m.version || !canEdit) return;
+    if (!wantThumb && (m.thumbVersion ?? 0) >= m.version) return;
+    capturing = true;
     try {
-      await navigator.clipboard.writeText(url);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch {
-      prompt("Copy this link", url);
+      const hash = await captureThumbnail(frame, id, m.version);
+      if (hash && meta?.id === m.id) {
+        meta.thumb = hash;
+        meta.thumbVersion = m.version;
+        changed();
+        if (wantThumb) toast(t("viewer.thumbTaken"), { icon: "image" });
+      } else if (wantThumb) {
+        toast(t("viewer.thumbFailed"), { icon: "image", tone: "bad" });
+      }
+    } finally {
+      capturing = false;
+      wantThumb = false;
     }
   }
+  function retakeThumb() {
+    wantThumb = true;
+    reloads++;
+  }
 
-  const fmt = (s: string) => new Date(s).toLocaleString();
-  const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
-  const action = "text-sm text-white/50 hover:text-white/90";
+  $effect(() => {
+    if (meta && !readOffline && shown === meta.version) untrack(() => markSeen(id, meta!.version));
+  });
+
+  function back() {
+    navigate(lastGalleryHref());
+  }
+
+  async function archive() {
+    if (!meta) return;
+    await archiveItem({ kind: "page", id, name: meta.name });
+    navigate(lastGalleryHref());
+  }
+
+  onDestroy(() => (library.navOpen = false));
+
+  const fmt = (s: string) => fmtDateTime(s);
+
+  let menuItems = $derived.by((): MenuItem[] => {
+    if (!meta) return [];
+    const own = meta.role === "owner";
+    const items: MenuItem[] = [];
+    if (offline.supported && (!readOffline || kept?.pinned))
+      items.push({
+        label: saving ? t("viewer.saving") : t("viewer.keepOffline"),
+        icon: "download",
+        checked: !!kept?.pinned,
+        disabled: saving || readOffline,
+        run: togglePinned,
+        attrs: { "data-keep-offline": "" },
+      });
+    if (meta.appUrl && !readOffline) items.push({ label: t("viewer.installApp"), icon: "app", href: meta.appUrl, external: true });
+    if (canEdit && !readOffline) items.push({ label: t("viewer.appSettings"), icon: "sliders", run: () => (appOpen = true) });
+    if (canEdit && !readOffline && offline.net.online) items.push({ label: t("viewer.retakeThumb"), icon: "image", run: retakeThumb });
+    // On a phone the Share button is here.
+    if (own && !readOffline && narrow) items.unshift({ label: t("menu.share"), icon: "people", run: () => (sharing = true) }, "separator");
+    items.push("separator");
+    items.push({ label: t("viewer.history"), icon: "history", kbd: "H", run: toggleHistory });
+    if (hasPanel) items.push({ label: t("viewer.backend"), icon: "server", run: () => (panel = panel === "backend" ? null : "backend") });
+    if (src) items.push({ label: t("viewer.openRaw"), icon: "external", href: src, external: true });
+    items.push({ label: t("menu.copyLink"), icon: "link", run: copyLink });
+    if (own && !readOffline && offline.net.online) {
+      items.push("separator");
+      items.push({ label: t("menu.archive"), icon: "archive", danger: true, run: archive });
+    }
+    return items;
+  });
+
+  function keys(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.target as HTMLElement).closest("input, textarea, select, [role=menu], [role=dialog], [contenteditable]")) return;
+    const k = e.key.toLowerCase();
+    if (e.code === "KeyF" || k === "f") {
+      focus = !focus;
+    } else if (e.code === "KeyS" || k === "s") {
+      if (meta && !readOffline) toggleFavorite();
+    } else if (e.code === "KeyH" || k === "h") {
+      toggleHistory();
+    } else if (e.key === "Escape") {
+      if (focus) focus = false;
+      else if (panel) panel = null;
+      else if (viewing !== null) viewing = null;
+      else back();
+    }
+  }
 </script>
 
-<div class="flex flex-col h-[calc(100vh-3.5rem)]">
-  <!-- One row from sm up; below it, the title row and the actions wrap, so
-       nothing sticks out or overlaps at phone width. -->
-  <div
-    data-viewer-header
-    class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 px-3 sm:px-5 py-2 sm:py-0 sm:h-12 border-b border-white/10 shrink-0"
-  >
-    <div class="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto">
-      <a href={lastGalleryHref()} class="shrink-0 text-white/50 hover:text-white/90" aria-label="Back to gallery">←</a>
-      <span class="font-medium truncate min-w-0">{meta?.name ?? "…"}</span>
-      {#if meta && !readOffline}
-        <button
-          class="shrink-0 {meta.favorite ? 'text-amber-400' : 'text-white/30 hover:text-amber-300'}"
-          aria-label={meta.favorite ? "Remove from favorites" : "Add to favorites"}
-          aria-pressed={meta.favorite}
-          onclick={toggleFavorite}>{meta.favorite ? "★" : "☆"}</button
-        >
+<svelte:window onkeydown={keys} />
+
+<div class="viewer" class:focus>
+  <div data-viewer-header class="vbar">
+    <button class="icon-btn burger" aria-label={t("app.menu")} onclick={() => (library.navOpen = true)}><Icon name="menu" size={18} /></button>
+    <a href={lastGalleryHref()} class="icon-btn" aria-label={t("viewer.back")} title={t("viewer.backHint")}><Icon name="back" size={18} stroke={2} /></a>
+    <div class="vt">
+      {#if meta?.owner}
+        <small class="truncate">{t("share.from", { name: meta.owner })}</small>
+      {:else}
+        <small class="truncate"><a href={lastGalleryHref()}>{t("nav.mine")}</a></small>
       {/if}
-      {#if meta}<span class="shrink-0 text-xs text-white/40">v{shown}</span>{/if}
+      <strong class="truncate" dir="auto" title={meta?.name}>{meta?.name ?? "…"}</strong>
+    </div>
+    {#if meta && !readOffline}
+      <button
+        class="icon-btn star"
+        class:on={meta.favorite}
+        class:pop={starPop}
+        aria-label={meta.favorite ? t("menu.unstar") : t("menu.star")}
+        aria-pressed={meta.favorite}
+        title={t("viewer.starHint")}
+        onclick={toggleFavorite}><Icon name="star" size={16} filled={meta.favorite} /></button
+      >
+    {/if}
+    {#if meta}
+      <button
+        class="vchip"
+        aria-pressed={historyOpen}
+        aria-label={t("viewer.historyLabel", { v: shown ?? meta.version })}
+        title={t("viewer.historyHint")}
+        onclick={toggleHistory}><span class="mono">v{shown}</span><Icon name="chevron-down" size={12} stroke={2.4} /></button
+      >
+    {/if}
+    <span class="badges">
       {#if shownBundle}
-        <span
-          class="shrink-0 text-[10px] uppercase tracking-wide text-sky-300/80 border border-sky-300/30 rounded px-1.5 py-0.5"
-          title="An app published with the Specola Vite plugin, made of several files">bundle</span
-        >
+        <span class="badge" title={t("viewer.bundleHint")}>bundle</span>
       {/if}
-      {#if hasBackend}
-        <span
-          class="shrink-0 text-[10px] uppercase tracking-wide text-emerald-300/80 border border-emerald-300/30 rounded px-1.5 py-0.5"
-          title="Has a backend: server code that runs on Specola">backend</span
+      {#if hasPanel}
+        <button
+          class="badge stat"
+          class:ok={hasBackend}
+          aria-pressed={panel === "backend"}
+          title={t("viewer.backendHint")}
+          onclick={() => (panel = panel === "backend" ? null : "backend")}><i></i>{t("viewer.backend")}</button
         >
+      {:else if hasBackend}
+        <span class="badge ok stat" title={t("viewer.backendHint")}><i></i>{t("viewer.backend")}</span>
       {/if}
       {#if missingSecrets.length && hasPanel}
         <button
           data-secrets-missing
-          class="shrink-0 text-[10px] uppercase tracking-wide text-amber-400 border border-amber-400/40 rounded px-1.5 py-0.5 hover:bg-amber-500/10"
-          title="The backend declares {missingSecrets.join(', ')}, with no value set: what needs {missingSecrets.length === 1
-            ? 'it'
-            : 'them'} fails. {meta?.role === 'owner' ? 'Set them' : 'An owner sets them'} in the Backend panel's Secrets tab."
-          aria-label={missingSecrets.length === 1 ? "1 secret missing" : `${missingSecrets.length} secrets missing`}
-          onclick={openSecrets}
-          ><!-- Short at phone width, where the row has no room for more. --><span class="sm:hidden">! secrets</span><span
-            class="hidden sm:inline">{missingSecrets.length === 1 ? "1 secret missing" : `${missingSecrets.length} secrets missing`}</span
-          ></button
+          class="badge warn"
+          title={meta?.role === "owner"
+            ? t("viewer.secretsMissingOwner", { names: missingSecrets.join(", "), n: missingSecrets.length })
+            : t("viewer.secretsMissingEditor", { names: missingSecrets.join(", "), n: missingSecrets.length })}
+          aria-label={t("viewer.secretsMissing", { n: missingSecrets.length })}
+          onclick={openSecrets}><Icon name="alert" size={12} stroke={2} />{t("viewer.secretsMissing", { n: missingSecrets.length })}</button
         >
       {/if}
       {#if readOffline}
-        <span
-          class="shrink-0 text-[10px] uppercase tracking-wide text-amber-400/80 border border-amber-400/30 rounded px-1.5 py-0.5"
-          title="The copy kept on this device">offline copy</span
-        >
+        <span class="badge warn" title={t("viewer.offlineCopyHint")}>{t("viewer.offlineCopy")}</span>
       {/if}
       {#if meta && meta.role !== "owner"}
-        <span class="shrink-0 text-[10px] uppercase tracking-wide text-white/50 border border-white/15 rounded px-1.5 py-0.5"
-          >{meta.role}</span
-        >
+        <span class="badge">{meta.role === "editor" ? t("role.editor") : t("role.viewer")}</span>
       {/if}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 sm:shrink-0">
-      {#if offline.supported && meta && (!readOffline || kept?.pinned)}
-        <button
-          class={action}
-          disabled={saving || readOffline}
-          aria-pressed={!!kept?.pinned}
-          title={kept?.pinned
-            ? "Kept on this device and updated when Specola opens online"
-            : "Keep the current version on this device"}
-          onclick={togglePinned}>{saving ? "Saving…" : kept?.pinned ? "Saved offline ✓" : "Save offline"}</button
-        >
-      {/if}
-      <button class={action} onclick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
-      <button class={action} aria-pressed={historyOpen} onclick={toggleHistory}>History</button>
-      {#if hasPanel}
-        <button class={action} aria-pressed={panel === "backend"} onclick={() => (panel = panel === "backend" ? null : "backend")}
-          >Backend</button
-        >
-      {/if}
-      {#if meta?.role === "owner" && !readOffline}
-        <button class={action} onclick={() => (sharing = true)}>{meta.shared || meta.public ? "Shared" : "Share"}</button>
-      {/if}
-      {#if meta?.appUrl && !readOffline}
-        <a
-          href={meta.appUrl}
-          target="_blank"
-          rel="noopener"
-          class={action}
-          title="Open this page on its own, to install it as an app on this device">Install as app ↗</a
-        >
-      {/if}
-      {#if canEdit && !readOffline}
-        <button class={action} onclick={() => (appOpen = true)} title="How this page looks once installed as an app">App…</button>
-      {/if}
-      {#if src}
-        <a href={src} target="_blank" rel="noopener noreferrer" class={action}>Open raw ↗</a>
-      {/if}
-    </div>
+    </span>
+    <span class="sp"></span>
+    {#if meta}
+      <button class="icon-btn hide-s" aria-label={t("menu.copyLink")} title={t("menu.copyLink")} onclick={copyLink}><Icon name="link" /></button>
+    {/if}
+    {#if meta?.role === "owner" && !readOffline}
+      <button class="btn sharebtn" onclick={() => (sharing = true)}>
+        <ShareSummary people={meta.people} peopleNames={meta.peopleNames} isPublic={meta.public} linkViews={meta.linkViews} />
+        <span>{t("gallery.share")}</span>
+      </button>
+    {/if}
+    {#if meta}
+      <button
+        bind:this={menuBtn}
+        class="icon-btn"
+        aria-label={t("common.more")}
+        aria-haspopup="menu"
+        aria-expanded="false"
+        onclick={() => (menuOpen = !menuOpen)}><Icon name="more" /></button
+      >
+      <button class="icon-btn hide-s" aria-label={t("viewer.focus")} title={t("viewer.focusHint")} onclick={() => (focus = true)}
+        ><Icon name="expand" /></button
+      >
+    {/if}
   </div>
 
   {#if viewing !== null && meta}
-    <div class="flex items-center justify-between gap-3 px-5 py-2 text-sm bg-amber-500/10 border-b border-amber-500/20">
-      <span>Viewing version {viewing}. The current version is {meta.version}.</span>
-      <div class="flex gap-3">
-        {#if canEdit && !readOffline}
-          <button
-            disabled={busy}
-            onclick={restore}
-            class="px-3 py-1 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400 disabled:opacity-50"
-            >Restore as v{meta.version + 1}</button
-          >
-        {/if}
-        <button class="text-white/60 hover:text-white" onclick={() => (viewing = null)}>Back to current</button>
-      </div>
+    <div class="notice ac">
+      <span>{t("viewer.viewingOld", { v: viewing, current: meta.version })}</span>
+      <span class="sp"></span>
+      {#if canEdit && !readOffline}
+        <button disabled={busy} onclick={restore} class="btn primary">{t("viewer.restoreAs", { v: meta.version + 1 })}</button>
+      {/if}
+      <button class="btn" onclick={() => (viewing = null)}>{t("viewer.backToCurrent")}</button>
     </div>
   {/if}
 
   {#if superseded}
-    <div
-      data-superseded
-      class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 sm:px-5 py-2 text-sm bg-sky-500/10 border-b border-sky-500/20"
-    >
-      <span>A new version is available.</span>
-      <button class="px-3 py-1 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400" onclick={reload}>Reload</button>
+    <div data-superseded class="notice ac">
+      <span>{t("viewer.newVersion")}</span>
+      <button class="btn primary" onclick={reload}>{t("viewer.reload")}</button>
     </div>
   {/if}
 
   {#if dataFailed}
-    <div
-      data-restore-data-failed
-      role="alert"
-      class="flex items-start justify-between gap-3 px-3 sm:px-5 py-2 text-sm bg-red-500/10 border-b border-red-500/20 text-red-200"
-    >
-      <span class="break-words">{dataFailed}</span>
-      <button class="shrink-0 text-white/60 hover:text-white" aria-label="Dismiss" onclick={() => (dataFailed = "")}>✕</button>
+    <div data-restore-data-failed role="alert" class="notice bad">
+      <span class="grow">{dataFailed}</span>
+      <button class="icon-btn" aria-label={t("common.close")} onclick={() => (dataFailed = "")}><Icon name="close" /></button>
     </div>
   {/if}
 
   {#if meta?.backendPurgeAt && canEdit && !readOffline}
-    <p data-purge-notice class="px-3 sm:px-5 py-1.5 text-xs text-red-300/90 border-b border-white/10">
-      This page's backend data will be deleted on {new Date(meta.backendPurgeAt).toLocaleDateString(undefined, {
-        dateStyle: "long",
-      })}: its current version has no backend. Export it from the Backend panel to keep a copy.
+    <p data-purge-notice class="notice bad">
+      {t("viewer.purgeNotice", { date: fmtDate(meta.backendPurgeAt, "long") })}
     </p>
   {/if}
 
   {#if hasBackend && !closed}
     {#if readOffline}
-      <p data-backend-notice class="px-3 sm:px-5 py-1.5 text-xs text-white/50 border-b border-white/10">
-        Offline: this page's backend can't be reached, so what needs it won't work until you're back online.
-      </p>
+      <p data-backend-notice class="notice quiet">{t("viewer.backendOffline")}</p>
     {:else if backends.known && !backends.enabled}
-      <p data-backend-notice class="px-3 sm:px-5 py-1.5 text-xs text-white/50 border-b border-white/10">
-        This page has a backend, but page backends are not enabled on this instance: what needs it won't work.
-      </p>
+      <p data-backend-notice class="notice quiet">{t("viewer.backendDisabled")}</p>
     {:else if backends.known && !backends.available}
-      <p data-backend-notice class="px-3 sm:px-5 py-1.5 text-xs text-white/50 border-b border-white/10">
-        This page's backend is unavailable right now: what needs it may not work.
-      </p>
+      <p data-backend-notice class="notice quiet">{t("viewer.backendUnavailable")}</p>
     {/if}
   {/if}
 
   {#if error}
-    <p class="p-5 text-red-400">{error}</p>
+    <p class="err error">{error}</p>
   {:else}
-    <div class="relative flex flex-1 min-h-0">
+    <div class="stage">
       {#if closed && meta}
-        <div data-closed-version class="flex-1 p-5 text-white/60">
-          <p>This page has a backend: only its current version can be opened.</p>
-          <button class="mt-2 text-amber-400 hover:text-amber-300" onclick={() => (viewing = null)}
-            >Open the current version (v{meta.version})</button
-          >
+        <div data-closed-version class="closed">
+          <p>{t("viewer.closedVersion")}</p>
+          <button class="link" onclick={() => (viewing = null)}>{t("viewer.openCurrent", { v: meta.version })}</button>
         </div>
       {:else if meta && shown}
         <PageFrame
@@ -429,47 +500,40 @@
           bundle={shownBundle}
           {reloads}
           onsuperseded={() => (superseded = true)}
+          onload={framed}
         />
+      {:else}
+        <div class="loading"><span class="spin"></span></div>
       {/if}
 
       {#if historyOpen}
-        <!-- Beside the page from sm up; over it, at the right, below. -->
-        <aside
-          class="absolute inset-y-0 right-0 z-10 w-72 max-w-full bg-[#0b0d12] shadow-xl sm:static sm:shadow-none shrink-0 border-l border-white/10 overflow-y-auto"
-          aria-label="Version history"
-        >
-          <h2 class="px-4 pt-4 pb-2 text-sm font-semibold">History</h2>
+        <aside class="side-panel" aria-label={t("viewer.versionHistory")}>
+          <div class="ph">
+            <h2>{t("viewer.history")}</h2>
+            <button class="icon-btn" aria-label={t("common.close")} onclick={() => (panel = null)}><Icon name="close" /></button>
+          </div>
           <ul>
             {#each versions as v (v.version)}
               {@const current = v.version === meta?.version}
               <li>
-                <button
-                  class="w-full text-left px-4 py-2 text-sm hover:bg-white/5 {v.version === shown
-                    ? 'bg-white/[0.07]'
-                    : ''}"
-                  onclick={() => (viewing = current ? null : v.version)}
-                >
-                  <div class="flex items-center gap-2">
-                    <span class="font-medium">v{v.version}</span>
-                    {#if current}<span class="text-[10px] uppercase text-amber-400/80">current</span>{/if}
-                    {#if v.bundle}<span class="text-[10px] uppercase text-sky-300/70">bundle</span>{/if}
-                    {#if v.backend}<span class="text-[10px] uppercase text-emerald-300/70">backend</span>{/if}
+                <button class="ver" class:on={v.version === shown} onclick={() => (viewing = current ? null : v.version)}>
+                  <div class="vrow">
+                    <span class="vnum">v{v.version}</span>
+                    {#if current}<span class="badge ac">{t("viewer.current")}</span>{/if}
+                    {#if v.bundle}<span class="badge">bundle</span>{/if}
+                    {#if v.backend}<span class="badge ok">{t("viewer.backend")}</span>{/if}
                     {#if isClosed(v.version)}
-                      <span
-                        class="text-[10px] uppercase text-white/40"
-                        title="This page has a backend: only its current version can be opened. It can still be restored."
-                        >not viewable</span
-                      >
+                      <span class="badge" title={t("viewer.notViewableHint")}>{t("viewer.notViewable")}</span>
                     {/if}
                     {#if readOffline && kept?.versions.includes(v.version)}
-                      <span class="text-[10px] uppercase text-white/40" title="Kept on this device">offline</span>
+                      <span class="badge" title={t("viewer.keptHint")}>{t("common.offline")}</span>
                     {/if}
-                    {#if v.sizeBytes}<span class="ml-auto text-xs text-white/40">{kb(v.sizeBytes)}</span>{/if}
+                    {#if v.sizeBytes}<span class="size mono">{fmtBytes(v.sizeBytes)}</span>{/if}
                   </div>
-                  {#if v.note}<div class="text-white/80 mt-0.5 break-words">{v.note}</div>{/if}
-                  {#if v.createdAt}<div class="text-xs text-white/40">{fmt(v.createdAt)}</div>{/if}
-                  <div class="text-xs text-white/40 truncate">
-                    {v.editedBy ?? ""}{#if v.restoredFrom} · restored v{v.restoredFrom}{/if}
+                  {#if v.note}<div class="note" dir="auto">{v.note}</div>{/if}
+                  {#if v.createdAt}<div class="meta mono" title={fmt(v.createdAt)}>{fmtRelative(v.createdAt)}</div>{/if}
+                  <div class="meta truncate">
+                    {v.editedBy ?? ""}{#if v.restoredFrom} · {t("viewer.restoredFrom", { v: v.restoredFrom })}{/if}
                   </div>
                 </button>
               </li>
@@ -488,28 +552,37 @@
       {/if}
     </div>
   {/if}
+
+  <div class="pill" aria-hidden={!focus}>
+    <span class="truncate" dir="auto">{meta?.name}</span>
+    {#if meta}<span class="mono dim">v{shown}</span>{/if}
+    <button class="icon-btn" tabindex={focus ? 0 : -1} aria-label={t("viewer.unfocus")} onclick={() => (focus = false)}
+      ><Icon name="collapse" size={14} stroke={2} /></button
+    >
+  </div>
 </div>
+
+{#if menuOpen && menuBtn}
+  <Menu anchor={menuBtn} items={menuItems} label={t("common.more")} onclose={() => (menuOpen = false)} />
+{/if}
 
 {#if restoreAsk && meta}
   {@const a = restoreAsk}
   <ConfirmDialog
-    title="Restore version {a.from}?"
-    confirmLabel="Restore as v{meta.version + 1}"
+    title={t("viewer.restoreTitle", { v: a.from })}
+    confirmLabel={t("viewer.restoreAs", { v: meta.version + 1 })}
     run={restoreWithData}
     onclose={() => (restoreAsk = null)}
   >
-    <p>This makes a new current version, v{meta.version + 1}, from version {a.from}'s code.</p>
-    <label class="flex items-start gap-2 pt-1 text-white/90">
-      <input type="checkbox" class="mt-1 accent-amber-500" bind:checked={withData} data-restore-data />
-      <span>Also restore the data as version {a.from} left it ({fmt(a.snap.createdAt)})</span>
+    <p>{t("viewer.restoreBody", { from: a.from, v: meta.version + 1 })}</p>
+    <label class="check">
+      <input type="checkbox" bind:checked={withData} data-restore-data />
+      <span>{t("viewer.restoreWithData", { v: a.from, when: fmt(a.snap.createdAt) })}</span>
     </label>
     {#if withData}
-      <p class="text-white/50">
-        That replaces all of the page's backend data, every user's included, with that snapshot's. A snapshot of the data as it
-        is now is taken first, so you can go back.
-      </p>
+      <p class="muted">{t("viewer.restoreDataWarning")}</p>
     {:else}
-      <p class="text-white/50">The data stays as it is now.</p>
+      <p class="muted">{t("viewer.restoreDataKept")}</p>
     {/if}
   </ConfirmDialog>
 {/if}
@@ -524,9 +597,260 @@
     {id}
     name={meta.name}
     version={meta.version}
-    onclose={(changed) => {
+    onclose={(c) => {
       sharing = false;
-      if (changed) load();
+      if (c) {
+        load();
+        changed();
+      }
     }}
   />
 {/if}
+
+<style>
+  .viewer {
+    display: flex;
+    flex-direction: column;
+    block-size: 100dvh;
+    position: relative;
+  }
+  .vbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 52px;
+    padding-inline: 8px 10px;
+    border-block-end: 1px solid var(--line);
+    flex: none;
+    transition:
+      margin-block-start 0.35s var(--ease),
+      opacity 0.25s;
+  }
+  .focus .vbar {
+    margin-block-start: -53px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .burger {
+    display: none;
+  }
+  .vt {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    line-height: 1.2;
+    padding-inline-start: 2px;
+  }
+  .vt small {
+    font-size: var(--fs-xs);
+    color: var(--mu-2);
+  }
+  .vt small a:hover {
+    color: var(--tx);
+    text-decoration: underline;
+  }
+  .vt strong {
+    font-weight: 600;
+    font-size: var(--fs);
+  }
+  .star.on {
+    color: var(--ac);
+  }
+  .star.pop :global(svg) {
+    animation: pop 0.45s var(--spring);
+  }
+  .vchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    block-size: 24px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line-2);
+    color: var(--mu);
+    flex: none;
+  }
+  .vchip:hover,
+  .vchip[aria-pressed="true"] {
+    color: var(--tx);
+    border-color: var(--ctl);
+  }
+  .badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+    overflow: hidden;
+  }
+  .stat i {
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    background: currentcolor;
+  }
+  button.badge {
+    cursor: pointer;
+  }
+  button.badge[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px currentcolor;
+  }
+  .sp {
+    flex: 1;
+  }
+  .sharebtn {
+    gap: 8px;
+  }
+  .stage {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-block-size: 0;
+    /* A side panel sliding in must not scroll the page sideways. */
+    overflow: hidden;
+  }
+  .closed {
+    flex: 1;
+    padding: 20px;
+    color: var(--mu);
+    display: grid;
+    align-content: start;
+    gap: 8px;
+  }
+  .loading {
+    flex: 1;
+    display: grid;
+    place-items: center;
+  }
+  .err {
+    padding: 20px;
+  }
+  .grow {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .side-panel {
+    inline-size: 300px;
+    max-inline-size: 100%;
+    border-inline-start: 1px solid var(--line);
+    background: var(--bg);
+    overflow-y: auto;
+    flex: none;
+    animation: panel-in 0.28s var(--ease);
+  }
+  .ph {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 12px 6px;
+    padding-inline: 16px 8px;
+  }
+  .ph h2 {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .ver {
+    inline-size: 100%;
+    padding-block: 8px;
+    padding-inline: 16px;
+    display: grid;
+    gap: 2px;
+    font-size: var(--fs-sm);
+  }
+  .ver:hover {
+    background: var(--raise);
+  }
+  .ver.on {
+    background: var(--raise-2);
+  }
+  .vrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .vnum {
+    font-weight: 600;
+  }
+  .size {
+    margin-inline-start: auto;
+    color: var(--mu-2);
+  }
+  .note {
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    color: var(--mu-2);
+    font-size: var(--fs-xs);
+  }
+  .pill {
+    position: fixed;
+    inset-block-start: 12px;
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: fit-content;
+    max-inline-size: calc(100% - 24px);
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-block: 4px;
+    padding-inline: 12px 4px;
+    border-radius: 99px;
+    background: var(--glass);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line-2);
+    box-shadow: var(--shadow);
+    font-size: var(--fs-sm);
+    transform: translateY(-80px);
+    transition: transform 0.45s var(--spring);
+  }
+  .focus .pill {
+    transform: none;
+  }
+  .pill .icon-btn {
+    inline-size: 26px;
+    block-size: 26px;
+    border-radius: 99px;
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      transform: translateX(12px);
+    }
+  }
+  @keyframes pop {
+    35% {
+      transform: scale(0.5) rotate(-15deg);
+    }
+    70% {
+      transform: scale(1.25);
+    }
+  }
+  @media (max-width: 860px) {
+    .burger {
+      display: inline-grid;
+    }
+    .vbar {
+      padding-inline: 4px 6px;
+      gap: 2px;
+    }
+    .hide-s,
+    .sharebtn,
+    .badges > :not(.warn) {
+      display: none;
+    }
+    .side-panel {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-end: 0;
+      z-index: 10;
+      inline-size: min(320px, 100%);
+      box-shadow: var(--shadow);
+    }
+  }
+</style>

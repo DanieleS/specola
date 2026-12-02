@@ -14,10 +14,13 @@ build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o specola ./cmd/specola
 
 # Tests that need Postgres create throwaway databases on SPECOLA_TEST_DATABASE_URL
-# and are skipped when it is unset. The runner's and the plugin's tests need
-# Node 22+ (and the plugin's dependencies: cd plugin && npm install).
+# and are skipped when it is unset. The web app's checks (types, translations,
+# right-to-left-safe CSS) need its dependencies (cd web && npm install). The
+# runner's and the plugin's tests need Node 22+ (and the plugin's
+# dependencies: cd plugin && npm install).
 test:
 	go test ./...
+	cd web && npm run check && npm run lint:css
 	cd runner && npm test
 	cd plugin && node --test test/*.test.js
 

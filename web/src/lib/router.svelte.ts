@@ -2,12 +2,22 @@
 // and the service worker answer every one of them with the shell. Links to
 // them are plain <a href="/...">, followed here without reloading.
 
+import { flushSync } from "svelte";
+
 /** The current location; seq moves on every navigation, even to the same path. */
 export const nav = $state({ path: location.pathname, seq: 0 });
 
+// A change of place cross-fades (View Transitions), where the browser can
+// and the reader hasn't asked for less motion.
 function update() {
-  nav.path = location.pathname;
-  nav.seq++;
+  const apply = () => {
+    nav.path = location.pathname;
+    nav.seq++;
+  };
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (doc.startViewTransition && location.pathname !== nav.path && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    doc.startViewTransition(() => flushSync(apply));
+  else apply();
 }
 
 export function navigate(href: string, opts: { replace?: boolean; state?: unknown } = {}) {
@@ -20,7 +30,7 @@ export function navigate(href: string, opts: { replace?: boolean; state?: unknow
 // Paths the server answers itself (internal/server): a link there leaves the
 // app. The app's own routes must stay clear of them.
 const SERVER_PATHS =
-  /^\/(api|app|app-icons|view|s|b|p|t|tools|auth|mcp|upload|internal|healthz|public-sw\.js|\.well-known)(\/|$)/;
+  /^\/(api|app|app-icons|locales|view|s|b|p|t|tools|auth|mcp|upload|internal|healthz|public-sw\.js|\.well-known)(\/|$)/;
 
 addEventListener("popstate", update);
 

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { api, backendErrorMessage, type BackendLogLine } from "./api";
+  import { api, type BackendLogLine } from "./api";
+  import { backendErrorMessage } from "./errors";
+  import { i18n, t } from "./i18n.svelte";
 
   // The backend log of a page (docs/page-backends.md, "Observability"), for
   // its owners and editors: what the runner keeps of its console output,
@@ -84,50 +86,103 @@
 
   const time = (s: string) => {
     const d = new Date(s);
-    return isNaN(d.getTime()) ? s : d.toLocaleTimeString([], { hour12: false });
-  };
-  const levelClass: Record<string, string> = {
-    error: "text-red-400",
-    warn: "text-amber-400",
-    info: "text-sky-300/80",
-    log: "text-white/40",
+    return isNaN(d.getTime()) ? s : d.toLocaleTimeString(i18n.locale.length > 3 ? "en" : i18n.locale, { hour12: false });
   };
 </script>
 
-<div data-backend-log class="flex flex-col flex-1 min-h-0">
-  <div class="flex items-center justify-between gap-3 px-4 pb-2 text-sm">
-    <p class="text-xs text-white/40">Console output and errors of the backend, newest at the bottom.</p>
-    <button class="shrink-0 text-white/50 hover:text-white/90 disabled:opacity-40" disabled={!lines.length} onclick={() => (lines = [])}
-      >Clear</button
-    >
+<div data-backend-log class="log">
+  <div class="top">
+    <p class="dim small">{t("blog.intro")}</p>
+    <button class="btn small quiet" disabled={!lines.length} onclick={() => (lines = [])}>{t("blog.clear")}</button>
   </div>
   {#if error}
-    <p class="px-4 pb-2 text-sm text-red-400 break-words">{error}</p>
+    <p class="pad error">{error}</p>
   {/if}
   {#if notFound}
-    <p class="px-4 pb-2 text-xs text-white/50 break-words" role="status">
-      Nothing about ref {notFound} is in the log any more: the runner keeps only its last 1000 lines, and none across its
-      restarts.
-    </p>
+    <p class="pad muted small" role="status">{t("blog.refGone", { ref: notFound })}</p>
   {/if}
-  <ol bind:this={list} class="flex-1 min-h-0 overflow-y-auto px-4 pb-4 font-mono text-xs leading-relaxed">
+  <ol bind:this={list} class="lines" dir="ltr">
     {#each lines as l (l.seq)}
-      <li
-        class="py-0.5 border-b border-white/5 {focus && l.ref === focus.ref ? 'bg-amber-500/10' : ''}"
-        data-level={l.level}
-        data-ref={l.ref}
-      >
-        <span class="text-white/40">{time(l.time)}</span>
-        <span class="uppercase {levelClass[l.level] ?? 'text-white/40'}">{l.level}</span>
-        {#if l.ref}<span class="text-white/40" title="Named in the error the page got">ref {l.ref}</span>{/if}
-        <div class="whitespace-pre-wrap break-words text-white/85">{l.text}</div>
+      <li class:hit={focus && l.ref === focus.ref} data-level={l.level} data-ref={l.ref}>
+        <span class="dim">{time(l.time)}</span>
+        <span class="lv {l.level}">{l.level}</span>
+        {#if l.ref}<span class="dim" title={t("blog.refHint")}>ref {l.ref}</span>{/if}
+        <div class="txt">{l.text}</div>
       </li>
     {:else}
       {#if !error}
-        <li class="py-2 font-sans text-sm text-white/40">
-          Nothing yet. What the backend writes with <code>console</code>, and its errors, show here.
-        </li>
+        <li class="none">{t("blog.empty")}</li>
       {/if}
     {/each}
   </ol>
 </div>
+
+<style>
+  .log {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-block-size: 0;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 0 8px;
+    padding-inline: 16px;
+  }
+  .small {
+    font-size: var(--fs-xs);
+  }
+  .pad {
+    padding-block: 0 8px;
+    padding-inline: 16px;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-sm);
+  }
+  .lines {
+    flex: 1;
+    min-block-size: 0;
+    overflow-y: auto;
+    list-style: none;
+    margin: 0;
+    padding-block: 0 16px;
+    padding-inline: 16px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  li {
+    padding-block: 2px;
+    border-block-end: 1px solid var(--line);
+  }
+  li.hit {
+    background: var(--warn-a);
+  }
+  .lv {
+    text-transform: uppercase;
+    color: var(--mu-2);
+  }
+  .lv.error {
+    color: var(--bad);
+  }
+  .lv.warn {
+    color: var(--warn);
+  }
+  .lv.info {
+    color: var(--ac);
+  }
+  .txt {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--tx);
+  }
+  .none {
+    padding-block: 8px;
+    font-family: var(--font);
+    font-size: var(--fs-sm);
+    color: var(--mu-2);
+    border: 0;
+  }
+</style>

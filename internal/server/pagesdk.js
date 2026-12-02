@@ -29,6 +29,7 @@
 // server passes both as boot, in place of SPECOLA_BOOT at the end, with
 // backend: whether the page has a backend it can call.
 //
+// - specola.ready() says the page has rendered: see "Thumbnails" below.
 // - specola.fetch(input, init) calls the page's backend, and
 //   specola.subscribe(topic, onMessage) hears what it pushes: see "Backend"
 //   and "Push" below.
@@ -206,7 +207,9 @@
 
   if (persistent || offline || wantsBackend) {
     addEventListener("message", function hello(e) {
-      if (e.source !== window.parent || !e.data || typeof e.data.specola !== "string") return;
+      // The viewer's answer to the hello: a port, or a refusal. Its other
+      // messages (a thumbnail asked for, see "Thumbnails") aren't one.
+      if (e.source !== window.parent || !e.data || (e.data.specola !== "port" && e.data.specola !== "refused")) return;
       removeEventListener("message", hello);
       if (e.data.specola !== "port" || !e.ports[0]) {
         if (offline) console.error("specola: this bundle's files weren't handed over:", e.data.error);
@@ -715,10 +718,121 @@ importScripts(${JSON.stringify(href)});`;
     }
   }
 
+  // Thumbnails. The viewer of an owner or editor asks the page, once it has
+  // loaded, for a picture of itself as it first renders: {specola:
+  // "snapshot", id, lib, width, height}. The page waits until it is still
+  // (fonts loaded, nothing loading, the DOM unchanged for a moment; at most
+  // a few seconds) or until it calls specola.ready(), draws its own document
+  // with lib (modern-screenshot, from Specola's origin) and answers {specola:
+  // "snapshot", id, ok, blob} or {ok: false, error}. Once someone has used
+  // the page (a click, a key) it declines: the picture is of the page as it
+  // opens, not of what someone typed into it.
+  let readyCalled = false;
+  let readyWaiters = [];
+  let touched = false;
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => (touched = true), { capture: true, passive: true });
+  function ready() {
+    readyCalled = true;
+    readyWaiters.splice(0).forEach((f) => f());
+  }
+  function settled(maxMs) {
+    return new Promise((resolve) => {
+      if (readyCalled) return resolve();
+      readyWaiters.push(resolve);
+      const end = setTimeout(done, maxMs);
+      let quiet = 0;
+      let obs = null;
+      let perf = null;
+      function done() {
+        clearTimeout(end);
+        clearTimeout(quiet);
+        if (obs) obs.disconnect();
+        if (perf) perf.disconnect();
+        resolve();
+      }
+      const again = () => {
+        clearTimeout(quiet);
+        quiet = setTimeout(done, 700);
+      };
+      const start = () => {
+        obs = new MutationObserver(again);
+        obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+        if (typeof PerformanceObserver === "function") {
+          perf = new PerformanceObserver(again);
+          try {
+            perf.observe({ type: "resource" });
+          } catch {}
+        }
+        again();
+      };
+      const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+      const loaded = document.readyState === "complete" ? Promise.resolve() : new Promise((r) => addEventListener("load", r, { once: true }));
+      Promise.all([loaded, fonts]).then(start, start);
+    });
+  }
+  addEventListener("message", async (e) => {
+    const d = e.data;
+    if (e.source !== window.parent || !d || d.specola !== "snapshot" || typeof d.lib !== "string") return;
+    const answer = (m) => window.parent.postMessage({ specola: "snapshot", id: d.id, ...m }, "*");
+    try {
+      if (touched) return answer({ ok: false, error: "touched" });
+      await settled(Math.min(Math.max(Number(d.wait) || 6000, 500), 15000));
+      if (touched) return answer({ ok: false, error: "touched" });
+      const lib = await import(d.lib);
+      const w = Math.max(320, Math.min(window.innerWidth || 1280, 1600));
+      const h = Math.max(200, Math.min(window.innerHeight || 800, Math.round(w * 0.625)));
+      const scale = Math.min(1, (Number(d.width) || 640) / w);
+      const root = document.documentElement;
+      const bg = getComputedStyle(document.body || root).backgroundColor;
+      // The drawer works out each element's default styles in a hidden
+      // iframe of its own, which this opaque origin can't read: a shadow
+      // root, out of the page's stylesheets' reach, stands in for it.
+      const host = document.createElement("specola-snapshot");
+      host.style.cssText = "all:initial;position:fixed;visibility:hidden;inline-size:0;block-size:0;overflow:hidden";
+      const shadow = host.attachShadow({ mode: "closed" });
+      root.appendChild(host);
+      const sandbox = {
+        contentWindow: {
+          document: {
+            body: shadow,
+            createElement: (n) => document.createElement(n),
+            createElementNS: (ns, n) => document.createElementNS(ns, n),
+          },
+          getComputedStyle: (el, p) => getComputedStyle(el, p),
+        },
+        remove: () => host.remove(),
+      };
+      let blob;
+      try {
+        const ctx = await lib.createContext(root, {
+          width: w,
+          height: h,
+          scale,
+          type: "image/png",
+          backgroundColor: bg && bg !== "rgba(0, 0, 0, 0)" ? bg : "#ffffff",
+          timeout: 4000,
+          filter: (n) => n !== host,
+          fetch: { requestInit: { mode: "cors", credentials: "omit" } },
+        });
+        ctx.sandbox = sandbox;
+        blob = await lib.domToBlob(ctx);
+        lib.destroyContext(ctx);
+      } finally {
+        host.remove();
+      }
+      if (!blob) return answer({ ok: false, error: "empty" });
+      answer({ ok: true, blob });
+    } catch (err) {
+      answer({ ok: false, error: String((err && err.message) || err) });
+    }
+  });
+
   define(
     window,
     "specola",
     Object.freeze({
+      // The page has rendered what it should look like: a thumbnail can be taken.
+      ready,
       base: typeof boot.base === "string" ? boot.base : "",
       basename: typeof boot.basename === "string" ? boot.basename : "",
       get persistent() {

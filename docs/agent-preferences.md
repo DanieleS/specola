@@ -29,16 +29,16 @@ user preferences.
 
 ## Where they are edited (UI)
 
-- **User preferences**: a "Preferences" link in the header, next to Logout
-  (`web/src/App.svelte`), opening `/settings` with the form of the mockup's
-  first board.
+- **User preferences**: **Settings** in the account menu at the bottom of
+  the sidebar (`web/src/lib/Sidebar.svelte`), opening `/settings`
+  (`web/src/lib/Settings.svelte`), below the appearance settings.
 - **Folder conventions** (owners only, as for sharing):
-  - a "Conventions…" item in a folder card's ⋯ menu, next to Rename, Move…
-    and Share… (`web/src/lib/Gallery.svelte`);
-  - a "Conventions" button in the bar of an open folder the user owns, next to
-    Share and + Page;
-  - optionally a small marker on the card of a folder that has conventions.
-  Both open the dialog of the mockup's second board.
+  - a "Conventions for agents…" item in a folder's ⋯ menu, next to Rename,
+    Move… and Share… (`web/src/lib/Gallery.svelte`);
+  - the same item in the ⋯ menu of the bar of an open folder the user owns,
+    next to Share;
+  - a small marker on the block of a folder that has conventions.
+  Both open the conventions dialog (`web/src/lib/ConventionsDialog.svelte`).
 
 ## How agents get them (MCP)
 
@@ -106,4 +106,4 @@ Where the sketch above was open, the implementation decided:
   unchanged skips the visibility check, so text can still be saved after the
   page became invisible (it doesn't count until visible again).
 - Listings flag folders with conventions (`conventions: true`) for the card
-  marker. On a phone the header's Preferences link is an icon.
+  marker.

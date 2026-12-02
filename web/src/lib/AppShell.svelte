@@ -6,6 +6,7 @@
   import { untrack } from "svelte";
   import { api, HttpError, Unauthorized, UNAUTHORIZED_EVENT, type PageMeta } from "./api";
   import { refreshBackends } from "./backends.svelte";
+  import { t } from "./i18n.svelte";
   import InstallBanner from "./InstallBanner.svelte";
   import { install, standalone } from "./install.svelte";
   import * as offline from "./offline.svelte";
@@ -89,19 +90,19 @@
   }
 </script>
 
-<div class="fixed inset-0 flex flex-col bg-[#0b0d12]">
+<div class="app">
   {#if gone}
-    <div data-app-gone class="m-auto max-w-sm p-6 text-center">
-      <p class="text-white/80">This page doesn't exist, or you no longer have access to it.</p>
-      <a href="/" class="inline-block mt-4 text-amber-400 hover:text-amber-300">Open Specola</a>
+    <div data-app-gone class="msg">
+      <p>{t("appShell.gone")}</p>
+      <a href="/" class="link">{t("appShell.openSpecola")}</a>
     </div>
   {:else if error}
-    <div class="m-auto max-w-sm p-6 text-center">
-      <p class="text-red-400 break-words">{error}</p>
-      <button class="mt-4 text-amber-400 hover:text-amber-300" onclick={() => location.reload()}>Try again</button>
+    <div class="msg">
+      <p class="error">{error}</p>
+      <button class="link" onclick={() => location.reload()}>{t("common.retry")}</button>
     </div>
   {:else if ready && meta && shown}
-    <div class="flex flex-1 min-h-0">
+    <div class="frame">
       <PageFrame
         {id}
         {meta}
@@ -116,13 +117,54 @@
   {/if}
 
   {#if superseded}
-    <div
-      data-superseded
-      role="status"
-      class="fixed left-1/2 -translate-x-1/2 top-3 z-20 flex items-center gap-3 px-3 py-2 rounded-lg bg-[#0b0d12]/95 text-white text-sm shadow-lg ring-1 ring-white/10"
-    >
-      <span>A new version is available.</span>
-      <button class="px-3 py-1 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400" onclick={reload}>Reload</button>
+    <div data-superseded role="status" class="toast">
+      <span>{t("viewer.newVersion")}</span>
+      <button class="btn primary" onclick={reload}>{t("viewer.reload")}</button>
     </div>
   {/if}
 </div>
+
+<style>
+  .app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .frame {
+    display: flex;
+    flex: 1;
+    min-block-size: 0;
+  }
+  .msg {
+    margin: auto;
+    max-inline-size: 24rem;
+    padding: 24px;
+    text-align: center;
+    display: grid;
+    gap: 14px;
+    justify-items: center;
+    overflow-wrap: anywhere;
+  }
+  .toast {
+    position: fixed;
+    inset-block-start: 12px;
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: fit-content;
+    max-inline-size: calc(100% - 24px);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 6px;
+    padding-inline: 12px 6px;
+    border-radius: 10px;
+    background: var(--glass);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line-2);
+    box-shadow: var(--shadow);
+    font-size: var(--fs-sm);
+  }
+</style>

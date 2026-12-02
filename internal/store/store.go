@@ -50,6 +50,18 @@ type TreeItem struct {
 	// Conventions: a folder with conventions for agents set on it
 	// (preferences.go). Search results leave it unset.
 	Conventions bool `json:"conventions,omitempty"`
+	// People is how many others can see the item, through a share on it or
+	// on a folder above it, and PeopleNames the first few of them, nearest
+	// share first. Public: a page has a working public link, and LinkViews
+	// counts its views. All told to the item's owners only (listextras.go).
+	People      int      `json:"people,omitempty"`
+	PeopleNames []string `json:"peopleNames,omitempty"`
+	Public      bool     `json:"public,omitempty"`
+	LinkViews   int64    `json:"linkViews,omitempty"`
+	// Owner names who made an item the caller doesn't own.
+	Owner string `json:"owner,omitempty"`
+	// Thumb is the hash of a page's thumbnail (thumbnails.go), if it has one.
+	Thumb string `json:"thumb,omitempty"`
 }
 
 // PageMeta is the metadata the viewer header needs.
@@ -66,6 +78,15 @@ type PageMeta struct {
 	// Public: the page has a public link that hasn't expired. Only told to
 	// the owner.
 	Public bool `json:"public"`
+	// People, PeopleNames, LinkViews, Owner and Thumb are as in TreeItem.
+	People      int      `json:"people,omitempty"`
+	PeopleNames []string `json:"peopleNames,omitempty"`
+	LinkViews   int64    `json:"linkViews,omitempty"`
+	Owner       string   `json:"owner,omitempty"`
+	Thumb       string   `json:"thumb,omitempty"`
+	// ThumbVersion is the version Thumb was taken of: an owner or editor
+	// opening the current version takes a new one when it is older.
+	ThumbVersion int `json:"thumbVersion,omitempty"`
 	// Bundle: the current version is an SPA bundle (see bundles.go).
 	Bundle bool `json:"bundle"`
 	// Backend: the current version has a backend (see backend.go).
@@ -93,7 +114,7 @@ func (s *Store) Tree(ctx context.Context, sub string, parentID *string) ([]TreeI
 	if err := checkFolder(ctx, s.pool, parentID, sub, RoleViewer); err != nil {
 		return nil, err
 	}
-	return listItems(ctx, s.pool, `
+	return listItems(ctx, s.pool, sub, `
 		SELECT 'folder', f.id::text, f.name, f.slug, 0, f.updated_at, folder_access($2, f.id),
 		       EXISTS (SELECT 1 FROM acl_entry e WHERE e.folder_id = f.id), `+favoriteFolder("$2")+`
 		FROM folder f
@@ -112,7 +133,7 @@ func (s *Store) Tree(ctx context.Context, sub string, parentID *string) ([]TreeI
 
 // SharedWithMe lists the active folders and pages shared directly with sub.
 func (s *Store) SharedWithMe(ctx context.Context, sub string) ([]TreeItem, error) {
-	return listItems(ctx, s.pool, `
+	return listItems(ctx, s.pool, sub, `
 		SELECT 'folder', f.id::text, f.name, f.slug, 0, f.updated_at, folder_access($1, f.id), true, `+favoriteFolder("$1")+`
 		FROM acl_entry e JOIN folder f ON f.id = e.folder_id
 		WHERE e.subject_sub = $1 AND f.deleted_at IS NULL AND f.archived_at IS NULL
@@ -135,8 +156,9 @@ func favoritePage(param string) string {
 
 // listItems runs a folder query then a page query with the same arguments,
 // each selecting kind, id, name, slug, version, updated_at, role, shared,
-// favorite, and flags the folders that have conventions.
-func listItems(ctx context.Context, q querier, folders, pages string, args ...any) ([]TreeItem, error) {
+// favorite, flags the folders that have conventions, and adds what
+// markExtras tells sub about each item.
+func listItems(ctx context.Context, q querier, sub string, folders, pages string, args ...any) ([]TreeItem, error) {
 	items := []TreeItem{}
 	for _, sql := range []string{folders, pages} {
 		rows, err := q.Query(ctx, sql, args...)
@@ -159,6 +181,9 @@ func listItems(ctx context.Context, q querier, folders, pages string, args ...an
 		}
 	}
 	if err := markConventions(ctx, q, items); err != nil {
+		return nil, err
+	}
+	if err := markExtras(ctx, q, sub, items); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -340,6 +365,18 @@ func (s *Store) PageMeta(ctx context.Context, sub, id string) (*PageMeta, error)
 	}
 	if err != nil {
 		return nil, err
+	}
+	it := []TreeItem{{ID: m.ID, Kind: "page", Role: m.Role}}
+	if err := markExtras(ctx, s.pool, sub, it); err != nil {
+		return nil, err
+	}
+	m.People, m.PeopleNames, m.LinkViews, m.Owner, m.Thumb = it[0].People, it[0].PeopleNames, it[0].LinkViews, it[0].Owner, it[0].Thumb
+	if m.Thumb != "" {
+		if err := s.pool.QueryRow(ctx, `
+			SELECT av.version FROM asset_version av JOIN version_thumbnail t ON t.asset_version_id = av.id
+			WHERE av.asset_id = $1::uuid AND t.hash = $2 ORDER BY av.version DESC LIMIT 1`, m.ID, m.Thumb).Scan(&m.ThumbVersion); err != nil {
+			return nil, err
+		}
 	}
 	return &m, nil
 }

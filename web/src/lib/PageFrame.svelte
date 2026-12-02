@@ -16,6 +16,7 @@
   import type { PageMeta } from "./api";
   import { backends } from "./backends.svelte";
   import * as offline from "./offline.svelte";
+  import { t } from "./i18n.svelte";
   import { serveStorage, storageName, type Backend } from "./pagedata";
 
   let {
@@ -26,6 +27,7 @@
     bundle = false,
     reloads = 0,
     onsuperseded,
+    onload,
   }: {
     id: string;
     meta: PageMeta;
@@ -39,6 +41,8 @@
     reloads?: number;
     /** A backend call was refused because a newer version is current. */
     onsuperseded?: () => void;
+    /** The page, online, has loaded in its frame. */
+    onload?: (frame: HTMLIFrameElement) => void;
   } = $props();
 
   // Only the current version can have a backend that runs.
@@ -108,11 +112,23 @@
       f.title = title;
       f.referrerPolicy = "no-referrer";
       f.setAttribute("sandbox", "allow-scripts allow-popups allow-forms allow-modals");
-      f.className = "flex-1 w-full bg-white border-0";
+      f.className = "page-frame";
       if (name) f.name = name;
       f.src = url;
+      // A page that says hello (to have its storage) gets an answer first:
+      // nothing else is posted to it before (an older SDK would take any
+      // message for that answer). One that doesn't say hello within a few
+      // seconds listens for no answer.
+      let helloed = () => {};
+      const hello = new Promise<void>((r) => (helloed = r));
+      if (src && onload)
+        f.addEventListener(
+          "load",
+          () => Promise.race([hello, new Promise((r) => setTimeout(r, 3000))]).then(() => live && untrack(() => onload?.(f))),
+          { once: true },
+        );
       h.replaceChildren(f);
-      if (name || files || backend) stop = serveStorage(f, id, !!name, files, backend);
+      if (name || files || backend) stop = serveStorage(f, id, !!name, files, backend, helloed);
     });
     return () => {
       live = false;
@@ -122,10 +138,29 @@
 </script>
 
 {#if missing}
-  <p class="flex-1 p-5 text-white/50">
-    Version {version} isn't {bundle ? "available offline" : "kept on this device"}. It can be opened when you're back online.
+  <p class="missing">
+    {bundle ? t("frame.bundleMissing", { v: version }) : t("frame.missing", { v: version })}
   </p>
 {:else if src || offlineSrc}
   <!-- The sandboxed frame showing the page goes here; see above. -->
-  <div bind:this={host} class="flex flex-1 min-w-0"></div>
+  <div bind:this={host} class="host"></div>
 {/if}
+
+<style>
+  .missing {
+    flex: 1;
+    padding: 20px;
+    color: var(--mu);
+  }
+  .host {
+    display: flex;
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .host :global(.page-frame) {
+    flex: 1;
+    inline-size: 100%;
+    border: 0;
+    background: #fff;
+  }
+</style>

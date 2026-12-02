@@ -221,7 +221,7 @@ func (s *Store) Unarchive(ctx context.Context, sub string, kind ItemKind, id str
 // Archived lists the archived items sub owns, most recently archived first.
 // Items inside an archived folder are restored with it and aren't listed.
 func (s *Store) Archived(ctx context.Context, sub string) ([]TreeItem, error) {
-	return listItems(ctx, s.pool, `
+	return listItems(ctx, s.pool, sub, `
 		SELECT 'folder', f.id::text, f.name, f.slug, 0, f.archived_at, 3,
 		       EXISTS (SELECT 1 FROM acl_entry e WHERE e.folder_id = f.id), `+favoriteFolder("$1")+`
 		FROM folder f
