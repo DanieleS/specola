@@ -1,13 +1,13 @@
 <script lang="ts">
   import {
     api,
-    backendErrorMessage,
-    formatBytes,
     type BackendData,
     type PageMeta,
     type Snapshot,
   } from "./api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { backendErrorMessage } from "./errors";
+  import { fmtBytes as formatBytes, fmtDate as dateOf, fmtDateTime, t } from "./i18n.svelte";
   import { describeSnapshot, kindLabel, MAX_MANUAL_SNAPSHOTS } from "./snapshots";
 
   // A page's backend data (docs/page-backends.md, "Data lifecycle"), the Data
@@ -71,7 +71,7 @@
     try {
       await api.createSnapshot(page.id, l);
       label = "";
-      done = `Snapshot “${l}” taken.`;
+      done = t("bdata.taken", { label: l });
       await load();
     } catch (err) {
       error = backendErrorMessage(err);
@@ -122,13 +122,13 @@
     switch (a.kind) {
       case "restore": {
         const r = await api.restoreSnapshot(page.id, a.snap.id);
-        done = `Data restored from ${describeSnapshot(a.snap)}. What it replaced is kept as snapshot “${kindLabel(r.before.kind)}”, ${fmt(r.before.createdAt)}.`;
+        done = t("bdata.restored", { from: describeSnapshot(a.snap), kind: kindLabel(r.before.kind), when: fmt(r.before.createdAt) });
         ondatachange();
         break;
       }
       case "delete":
         await api.deleteSnapshot(page.id, a.snap.id);
-        done = `Snapshot ${describeSnapshot(a.snap)} deleted.`;
+        done = t("bdata.deleted", { what: describeSnapshot(a.snap) });
         break;
       case "import": {
         progress = 0;
@@ -137,18 +137,18 @@
         } finally {
           progress = null;
         }
-        done = `Imported ${a.file.name}. The data it replaced is kept as a snapshot (“${kindLabel("before-import")}”).`;
+        done = t("bdata.imported", { file: a.file.name, kind: kindLabel("before-import") });
         ondatachange();
         break;
       }
       case "wipe":
         await api.wipeBackend(page.id, a.scope);
-        done = `${a.scope === "shared" ? "Shared data and files" : "Every user's data"} reset. What was there is kept as a snapshot (“${kindLabel("before-wipe")}”).`;
+        done = a.scope === "shared" ? t("bdata.wipedShared", { kind: kindLabel("before-wipe") }) : t("bdata.wipedUsers", { kind: kindLabel("before-wipe") });
         ondatachange();
         break;
       case "my-data":
         await api.deleteMyData(page.id);
-        done = "Your data on this page is deleted.";
+        done = t("bdata.myDeleted");
         ondatachange();
         break;
     }
@@ -162,203 +162,274 @@
     }
   }
 
-  const fmt = (s: string) => new Date(s).toLocaleString();
-  const fmtDate = (s: string) => new Date(s).toLocaleDateString(undefined, { dateStyle: "long" });
+  const fmt = (s: string) => fmtDateTime(s);
+  const fmtDate = (s: string) => dateOf(s, "long");
   const pct = (used: number, limit: number) => (limit > 0 ? Math.min(100, (used / limit) * 100) : 0);
-  const barColor = (p: number) => (p >= 99 ? "bg-red-500" : p >= 90 ? "bg-amber-500" : "bg-emerald-400/70");
-  const btn = "text-sm px-3 py-1.5 rounded-md border border-white/15 hover:bg-white/5 disabled:opacity-40";
-  const danger = "text-sm px-3 py-1.5 rounded-md border border-red-400/30 text-red-300 hover:bg-red-500/10 disabled:opacity-40";
-  const section = "px-4 py-3 border-t border-white/10";
-  const heading = "text-xs font-semibold uppercase tracking-wide text-white/50 mb-2";
+  const barTone = (p: number) => (p >= 99 ? "bad" : p >= 90 ? "warn" : "ok");
 </script>
 
-<div data-backend-data class="flex-1 min-h-0 overflow-y-auto pb-6">
+<div data-backend-data class="pane">
   {#if page.backendPurgeAt}
-    <p data-purge-notice class="mx-4 mb-3 rounded-md border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-      This page's backend data will be deleted on <strong>{fmtDate(page.backendPurgeAt)}</strong>, with its snapshots: the page
-      has had no backend for a long time.
-      {#if canEdit}Export it to keep a copy, or publish a version with a backend to keep it here.{/if}
+    <p data-purge-notice class="purge">
+      {t("bdata.purge", { date: fmtDate(page.backendPurgeAt) })}
+      {#if canEdit}{t("bdata.purgeKeep")}{/if}
     </p>
   {/if}
   {#if !page.backend}
-    <p class="px-4 pb-3 text-xs text-white/50">
-      The current version has no backend: this data is kept, unused, for a version that has one.
-    </p>
+    <p class="pad dim small">{t("bdata.noBackend")}</p>
   {/if}
 
-  {#if error}<p class="px-4 pb-3 text-sm text-red-400 break-words" role="alert">{error}</p>{/if}
-  {#if done}<p class="px-4 pb-3 text-sm text-emerald-300 break-words" role="status">{done}</p>{/if}
+  {#if error}<p class="pad error wrap" role="alert">{error}</p>{/if}
+  {#if done}<p class="pad ok wrap" role="status">{done}</p>{/if}
 
   {#if canEdit}
-    <section class={section} aria-label="Usage">
-      <h3 class={heading}>Usage</h3>
+    <section aria-label={t("bdata.usage")}>
+      <h3>{t("bdata.usage")}</h3>
       {#if data}
         {@const u = data.usage}
-        {#each [{ name: "Data", used: u.pageBytes, limit: u.pageLimit }, { name: "Snapshots", used: u.snapshotBytes, limit: u.snapshotLimit }] as m (m.name)}
+        {#each [{ key: "data", name: t("bdata.data"), used: u.pageBytes, limit: u.pageLimit }, { key: "snapshots", name: t("bdata.snapshots"), used: u.snapshotBytes, limit: u.snapshotLimit }] as m (m.key)}
           {@const p = pct(m.used, m.limit)}
-          <div class="mb-2" data-usage={m.name.toLowerCase()}>
-            <div class="flex justify-between text-xs text-white/60">
-              <span>{m.name}</span><span>{formatBytes(m.used)} of {formatBytes(m.limit)}</span>
+          <div class="meter" data-usage={m.key}>
+            <div class="mrow">
+              <span>{m.name}</span><span>{t("bdata.of", { used: formatBytes(m.used), limit: formatBytes(m.limit) })}</span>
             </div>
-            <div
-              class="mt-1 h-1.5 rounded bg-white/10 overflow-hidden"
-              role="meter"
-              aria-label="{m.name} used"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(p)}
-            >
-              <div class="h-full {barColor(p)}" style="width: {p}%"></div>
+            <div class="track" role="meter" aria-label={t("bdata.used", { what: m.name })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)}>
+              <div class="fill {barTone(p)}" style:inline-size="{p}%"></div>
             </div>
           </div>
         {/each}
       {:else if loading}
-        <p class="text-sm text-white/40">Loading…</p>
+        <p class="dim">{t("common.loading")}</p>
       {/if}
-      <div class="mt-3 flex flex-wrap gap-2">
-        <a
-          class={btn}
-          href={api.backendExportUrl(page.id)}
-          download
-          title="A zip of the shared database and the files; users' own data isn't in it">Export</a
-        >
+      <div class="acts">
+        <a class="btn" href={api.backendExportUrl(page.id)} download title={t("bdata.exportHint")}>{t("bdata.export")}</a>
         {#if owner}
-          <button class={btn} onclick={() => picker?.click()}>Import…</button>
-          <input bind:this={picker} type="file" accept=".zip,application/zip" class="hidden" onchange={picked} />
+          <button class="btn" onclick={() => picker?.click()}>{t("bdata.importAction")}</button>
+          <input bind:this={picker} type="file" accept=".zip,application/zip" hidden onchange={picked} />
         {/if}
       </div>
     </section>
 
-    <section class={section} aria-label="Snapshots">
-      <h3 class={heading}>Snapshots</h3>
+    <section aria-label={t("bdata.snapshots")}>
+      <h3>{t("bdata.snapshots")}</h3>
       {#if owner}
-        <form class="flex gap-2 mb-1" onsubmit={takeSnapshot}>
-          <input
-            bind:value={label}
-            maxlength={100}
-            placeholder="Label, e.g. before the migration"
-            aria-label="Snapshot label"
-            class="flex-1 min-w-0 rounded-md bg-black/30 border border-white/15 px-3 py-1.5 text-sm focus:outline-none focus:border-white/40"
-          />
-          <button type="submit" class={btn + " shrink-0"} disabled={taking || !label.trim()}
-            >{taking ? "Taking…" : "Take snapshot"}</button
-          >
+        <form class="row" onsubmit={takeSnapshot}>
+          <input class="input grow" bind:value={label} maxlength={100} placeholder={t("bdata.labelPlaceholder")} aria-label={t("bdata.label")} />
+          <button type="submit" class="btn" disabled={taking || !label.trim()}>{taking ? t("bdata.taking") : t("bdata.take")}</button>
         </form>
-        <p class="text-xs text-white/40 mb-3">{manual} of {MAX_MANUAL_SNAPSHOTS} manual snapshots. Automatic ones go by themselves.</p>
+        <p class="dim small">{t("bdata.manualCount", { n: manual, max: MAX_MANUAL_SNAPSHOTS })}</p>
       {/if}
       {#if data}
-        <ul class="divide-y divide-white/5">
+        <ul>
           {#each data.snapshots as s (s.id)}
-            <li class="py-2 text-sm" data-snapshot={s.id} data-kind={s.kind}>
-              <div class="flex items-start gap-2">
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-x-2">
-                    <span class="text-[10px] uppercase tracking-wide text-white/50 border border-white/15 rounded px-1.5"
-                      >{kindLabel(s.kind)}</span
-                    >
-                    {#if s.kind === "manual" && s.label}<span class="break-words">{s.label}</span>{/if}
-                    {#if s.kind === "version" && s.version}<span>as v{s.version} left it</span>{/if}
-                  </div>
-                  <div class="text-xs text-white/40">{fmt(s.createdAt)} · {formatBytes(s.sizeBytes)}</div>
+            <li data-snapshot={s.id} data-kind={s.kind}>
+              <div class="main">
+                <div class="tags">
+                  <span class="badge">{kindLabel(s.kind)}</span>
+                  {#if s.kind === "manual" && s.label}<span class="wrap" dir="auto">{s.label}</span>{/if}
+                  {#if s.kind === "version" && s.version}<span>{t("bdata.asLeft", { v: s.version })}</span>{/if}
                 </div>
-                {#if owner}
-                  <div class="flex shrink-0 gap-3 text-xs">
-                    <button class="text-amber-400 hover:text-amber-300" onclick={() => (ask = { kind: "restore", snap: s })}
-                      >Restore</button
-                    >
-                    {#if s.kind === "manual"}
-                      <button
-                        class="text-white/50 hover:text-red-300"
-                        aria-label="Delete snapshot {s.label ?? s.id}"
-                        onclick={() => (ask = { kind: "delete", snap: s })}>Delete</button
-                      >
-                    {/if}
-                  </div>
-                {/if}
+                <div class="dim small">{fmt(s.createdAt)} · {formatBytes(s.sizeBytes)}</div>
               </div>
+              {#if owner}
+                <div class="ra">
+                  <button class="link" onclick={() => (ask = { kind: "restore", snap: s })}>{t("bdata.restore")}</button>
+                  {#if s.kind === "manual"}
+                    <button
+                      class="link danger-link"
+                      aria-label={t("bdata.deleteSnapshot", { name: s.label ?? s.id })}
+                      onclick={() => (ask = { kind: "delete", snap: s })}>{t("common.delete")}</button
+                    >
+                  {/if}
+                </div>
+              {/if}
             </li>
           {:else}
-            <li class="py-2 text-sm text-white/40">No snapshots yet.</li>
+            <li class="dim">{t("bdata.noSnapshots")}</li>
           {/each}
         </ul>
       {/if}
     </section>
 
     {#if owner}
-      <section class={section} aria-label="Reset">
-        <h3 class={heading}>Reset</h3>
-        <p class="text-xs text-white/40 mb-2">Each takes a snapshot first, so it can be undone.</p>
-        <div class="flex flex-wrap gap-2">
-          <button class={danger} onclick={() => (ask = { kind: "wipe", scope: "shared" })}>Reset shared data and files…</button>
-          <button class={danger} onclick={() => (ask = { kind: "wipe", scope: "users" })}>Reset every user's data…</button>
+      <section aria-label={t("bdata.reset")}>
+        <h3>{t("bdata.reset")}</h3>
+        <p class="dim small">{t("bdata.resetHint")}</p>
+        <div class="acts">
+          <button class="btn danger-out" onclick={() => (ask = { kind: "wipe", scope: "shared" })}>{t("bdata.resetShared")}</button>
+          <button class="btn danger-out" onclick={() => (ask = { kind: "wipe", scope: "users" })}>{t("bdata.resetUsers")}</button>
         </div>
       </section>
     {/if}
   {/if}
 
-  <section class={section} aria-label="My data">
-    <h3 class={heading}>My data</h3>
-    <p class="text-xs text-white/40 mb-2">What this page's backend keeps for you alone, as a SQLite database.</p>
-    <div class="flex flex-wrap gap-2">
-      <button class={btn} disabled={downloading} onclick={downloadMyData}>{downloading ? "Downloading…" : "Download my data"}</button>
-      <button class={danger} onclick={() => (ask = { kind: "my-data" })}>Delete my data…</button>
+  <section aria-label={t("bdata.myData")}>
+    <h3>{t("bdata.myData")}</h3>
+    <p class="dim small">{t("bdata.myDataHint")}</p>
+    <div class="acts">
+      <button class="btn" disabled={downloading} onclick={downloadMyData}>{downloading ? t("bdata.downloading") : t("bdata.download")}</button>
+      <button class="btn danger-out" onclick={() => (ask = { kind: "my-data" })}>{t("bdata.deleteMine")}</button>
     </div>
   </section>
 </div>
 
 {#if ask?.kind === "restore"}
-  <ConfirmDialog title="Restore this snapshot?" confirmLabel="Restore data" {run} onclose={closeAsk}>
-    <p>Restore the data from <strong>{describeSnapshot(ask.snap)}</strong>, {fmt(ask.snap.createdAt)}.</p>
-    <p>
-      This replaces <strong>all</strong> of this page's backend data with the snapshot's: the shared data, the files and
-      <strong>every user's own data</strong>. What was written since is no longer live.
-    </p>
-    <p class="text-white/50">
-      A snapshot of the data as it is now is taken first (“{kindLabel("before-restore")}”), so you can go back. The page is
-      briefly offline while it runs.
-    </p>
+  <ConfirmDialog title={t("bdata.restoreTitle")} confirmLabel={t("bdata.restoreData")} {run} onclose={closeAsk}>
+    <p>{t("bdata.restoreWhat", { what: describeSnapshot(ask.snap), when: fmt(ask.snap.createdAt) })}</p>
+    <p>{t("bdata.restoreBody")}</p>
+    <p class="muted">{t("bdata.restoreSafe", { kind: kindLabel("before-restore") })}</p>
   </ConfirmDialog>
 {:else if ask?.kind === "delete"}
-  <ConfirmDialog title="Delete this snapshot?" confirmLabel="Delete" danger {run} onclose={closeAsk}>
-    <p>Delete the snapshot <strong>{describeSnapshot(ask.snap)}</strong>, {fmt(ask.snap.createdAt)}? This can't be undone.</p>
-    <p class="text-white/50">The page's live data isn't touched.</p>
+  <ConfirmDialog title={t("bdata.deleteTitle")} confirmLabel={t("common.delete")} danger {run} onclose={closeAsk}>
+    <p>{t("bdata.deleteBody", { what: describeSnapshot(ask.snap), when: fmt(ask.snap.createdAt) })}</p>
+    <p class="muted">{t("bdata.deleteSafe")}</p>
   </ConfirmDialog>
 {:else if ask?.kind === "import"}
-  <ConfirmDialog title="Import data?" confirmLabel="Import" {progress} {run} onclose={closeAsk}>
-    <p>Import <strong class="break-words">{ask.file.name}</strong> ({formatBytes(ask.file.size)}).</p>
-    <p>
-      This replaces this page's <strong>shared data and files</strong> with the zip's. Every user's own data is kept. The zip
-      must be an export from Specola; if anything in it is wrong, nothing changes.
-    </p>
-    <p class="text-white/50">
-      A snapshot of the data as it is now is taken first (“{kindLabel("before-import")}”), so you can go back.
-    </p>
+  <ConfirmDialog title={t("bdata.importTitle")} confirmLabel={t("bdata.import")} {progress} {run} onclose={closeAsk}>
+    <p>{t("bdata.importWhat", { file: ask.file.name, size: formatBytes(ask.file.size) })}</p>
+    <p>{t("bdata.importBody")}</p>
+    <p class="muted">{t("bdata.importSafe", { kind: kindLabel("before-import") })}</p>
   </ConfirmDialog>
 {:else if ask?.kind === "wipe"}
   <ConfirmDialog
-    title={ask.scope === "shared" ? "Reset shared data and files?" : "Reset every user's data?"}
-    confirmLabel="Reset"
+    title={ask.scope === "shared" ? t("bdata.wipeSharedTitle") : t("bdata.wipeUsersTitle")}
+    confirmLabel={t("bdata.resetAction")}
     danger
     typeToConfirm={page.name}
     {run}
     onclose={closeAsk}
   >
-    {#if ask.scope === "shared"}
-      <p>This deletes the page's <strong>shared database and every file</strong> its backend stored. Users' own data is kept.</p>
-    {:else}
-      <p>
-        This deletes <strong>every user's own data</strong> on this page (what the backend keeps for each of them). The shared
-        data and files are kept.
-      </p>
-    {/if}
-    <p class="text-white/50">A snapshot is taken first (“{kindLabel("before-wipe")}”): restoring it undoes this.</p>
+    <p>{ask.scope === "shared" ? t("bdata.wipeSharedBody") : t("bdata.wipeUsersBody")}</p>
+    <p class="muted">{t("bdata.wipeSafe", { kind: kindLabel("before-wipe") })}</p>
   </ConfirmDialog>
 {:else if ask?.kind === "my-data"}
-  <ConfirmDialog title="Delete your data?" confirmLabel="Delete my data" danger {run} onclose={closeAsk}>
-    <p>
-      This deletes what this page's backend keeps for <strong>you alone</strong>. The page's shared data, and other people's,
-      isn't touched.
-    </p>
-    <p class="text-white/50">No snapshot is taken: it can't be undone. Download it first to keep a copy.</p>
+  <ConfirmDialog title={t("bdata.deleteMineTitle")} confirmLabel={t("bdata.deleteMineAction")} danger {run} onclose={closeAsk}>
+    <p>{t("bdata.deleteMineBody")}</p>
+    <p class="muted">{t("bdata.deleteMineSafe")}</p>
   </ConfirmDialog>
 {/if}
+
+<style>
+  .pane {
+    flex: 1;
+    min-block-size: 0;
+    overflow-y: auto;
+    padding-block-end: 24px;
+    font-size: var(--fs-sm);
+  }
+  .pad {
+    padding-block: 0 12px;
+    padding-inline: 16px;
+  }
+  .small {
+    font-size: var(--fs-xs);
+  }
+  .wrap {
+    overflow-wrap: anywhere;
+  }
+  .ok {
+    color: var(--ok);
+  }
+  .purge {
+    margin-block: 0 12px;
+    margin-inline: 16px;
+    padding-block: 8px;
+    padding-inline: 12px;
+    border-radius: var(--radius);
+    background: var(--bad-a);
+    color: var(--bad);
+  }
+  section {
+    padding-block: 12px;
+    padding-inline: 16px;
+    border-block-start: 1px solid var(--line);
+    display: grid;
+    gap: 8px;
+  }
+  h3 {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--mu-2);
+  }
+  .meter {
+    display: grid;
+    gap: 4px;
+  }
+  .mrow {
+    display: flex;
+    justify-content: space-between;
+    font-size: var(--fs-xs);
+    color: var(--mu);
+  }
+  .track {
+    block-size: 6px;
+    border-radius: 3px;
+    background: var(--line-2);
+    overflow: hidden;
+  }
+  .fill {
+    block-size: 100%;
+  }
+  .fill.ok {
+    background: var(--ok);
+  }
+  .fill.warn {
+    background: var(--warn);
+  }
+  .fill.bad {
+    background: var(--bad);
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+  }
+  .grow {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  li + li {
+    border-block-start: 1px solid var(--line);
+  }
+  .main {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .ra {
+    display: flex;
+    gap: 12px;
+    flex: none;
+    font-size: var(--fs-xs);
+  }
+  .danger-link {
+    color: var(--mu);
+  }
+  .danger-link:hover {
+    color: var(--bad);
+  }
+  .danger-out {
+    color: var(--bad);
+    border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  }
+</style>

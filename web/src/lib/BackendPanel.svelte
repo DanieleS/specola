@@ -8,6 +8,8 @@
   import BackendJobs from "./BackendJobs.svelte";
   import BackendLog from "./BackendLog.svelte";
   import BackendSecrets from "./BackendSecrets.svelte";
+  import { t } from "./i18n.svelte";
+  import Icon from "./ui/Icon.svelte";
 
   // The viewer's "Backend" panel (docs/page-backends.md): the log, the
   // secrets and the scheduled jobs, for owners and editors of a page whose
@@ -46,37 +48,27 @@
     chosen = t;
   }
 
-  const tabs: { id: BackendTab; label: string }[] = [
-    { id: "log", label: "Log" },
-    { id: "data", label: "Data" },
-    { id: "secrets", label: "Secrets" },
-    { id: "jobs", label: "Jobs" },
-  ];
-  const tabClass = (t: BackendTab) =>
-    "shrink-0 px-2.5 sm:px-3 py-1 rounded-md " + (tab === t ? "bg-white/10 text-white" : "text-white/50 hover:text-white/80");
+  let tabs = $derived<{ id: BackendTab; label: string }[]>([
+    { id: "log", label: t("bpanel.log") },
+    { id: "data", label: t("bpanel.data") },
+    { id: "secrets", label: t("bpanel.secrets") },
+    { id: "jobs", label: t("bpanel.jobs") },
+  ]);
 </script>
 
-<!-- Beside the page from sm up; over it, full width, below. -->
-<aside
-  data-backend-panel
-  class="absolute inset-y-0 right-0 z-10 w-full sm:w-[28rem] max-w-full flex flex-col bg-[#0b0d12] shadow-xl sm:static sm:shadow-none shrink-0 border-l border-white/10"
-  aria-label="Backend"
->
-  <div class="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
-    <h2 class="text-sm font-semibold shrink-0">Backend</h2>
-    <div class="flex items-center gap-1 text-sm min-w-0">
-      {#if full}
-        <!-- Four tabs fit a phone; if a narrow one can't, they scroll rather than push the close button out. -->
-        <div class="flex gap-0.5 sm:gap-1 min-w-0 overflow-x-auto" role="tablist" aria-label="Backend">
-          {#each tabs as t (t.id)}
-            <button role="tab" aria-selected={tab === t.id} class={tabClass(t.id)} onclick={() => pick(t.id)}>{t.label}</button>
-          {/each}
-        </div>
-      {/if}
-      <button class="ml-1 sm:ml-2 shrink-0 text-white/50 hover:text-white/90" aria-label="Close the backend panel" onclick={onclose}
-        >✕</button
-      >
-    </div>
+<!-- Beside the page on a wide screen; over it, full width, on a phone. -->
+<aside data-backend-panel class="panel" aria-label={t("viewer.backend")}>
+  <div class="ph">
+    <h2>{t("viewer.backend")}</h2>
+    {#if full}
+      <!-- Four tabs fit a phone; if a narrow one can't, they scroll rather than push the close button out. -->
+      <div class="tabs" role="tablist" aria-label={t("viewer.backend")}>
+        {#each tabs as tb (tb.id)}
+          <button role="tab" aria-selected={tab === tb.id} onclick={() => pick(tb.id)}>{tb.label}</button>
+        {/each}
+      </div>
+    {/if}
+    <button class="icon-btn close" aria-label={t("bpanel.close")} onclick={onclose}><Icon name="close" /></button>
   </div>
   {#if tab === "log"}
     <BackendLog id={page.id} {focus} />
@@ -88,3 +80,52 @@
     <BackendData {page} {ondatachange} />
   {/if}
 </aside>
+
+<style>
+  .panel {
+    display: flex;
+    flex-direction: column;
+    inline-size: 28rem;
+    max-inline-size: 100%;
+    flex: none;
+    border-inline-start: 1px solid var(--line);
+    background: var(--bg);
+    animation: panel-in 0.28s var(--ease);
+  }
+  .ph {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-block: 12px 10px;
+    padding-inline: 16px 8px;
+  }
+  h2 {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    flex: none;
+  }
+  .tabs {
+    flex: 1;
+    min-inline-size: 0;
+    justify-content: flex-end;
+  }
+  .close {
+    flex: none;
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      transform: translateX(12px);
+    }
+  }
+  @media (max-width: 860px) {
+    .panel {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-end: 0;
+      z-index: 10;
+      inline-size: 100%;
+      box-shadow: var(--shadow);
+    }
+  }
+</style>

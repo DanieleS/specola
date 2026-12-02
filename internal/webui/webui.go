@@ -55,6 +55,9 @@ func Handler() http.Handler {
 		case strings.HasPrefix(p, "assets/"):
 			// Vite puts a content hash in these names: a new build is a new URL.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			// Public, static files. Pages, on an opaque origin, import the
+			// thumbnail drawer from here (pagesdk.js, "Thumbnails").
+			w.Header().Set("Access-Control-Allow-Origin", "*")
 		case p == "sw.js" || p == "manifest.webmanifest":
 			// The service worker names the files of the running build, like the
 			// shell, so each deploy must reach the browser.

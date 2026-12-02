@@ -322,8 +322,9 @@ visitors keep data and how much, never the data.
 - `InstallBanner` (signed-in apps) and the public shell's own: the
   browser's prompt where it has one, "Share → Add to Home Screen" on iOS;
   never in an installed app, nor once dismissed.
-- Viewer: "Install as app ↗" (opens `/app/{id}/`), and "App…" for editors
-  (`AppSettings`): the settings, with the icon plain and masked.
+- Viewer, in its ⋯ menu: "Install as app" (opens `/app/{id}/`), and "App
+  settings…" for editors (`AppSettings`): the settings, with the icon plain
+  and masked.
 - Links dialog: says links are installable, and how many visitors keep data.
 
 ## MCP

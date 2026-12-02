@@ -1,6 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type Role, type TreeItem } from "./api";
+  import { t } from "./i18n.svelte";
+  import { moveItem } from "./library.svelte";
+  import Dialog from "./ui/Dialog.svelte";
+  import Icon from "./ui/Icon.svelte";
 
   export type Crumb = { id: string | null; name: string; role: Role };
 
@@ -42,12 +46,16 @@
       .finally(() => (loading = false));
   });
 
+  // Where the item is now: the folder the gallery shows.
+  const from = untrack(() => start[start.length - 1]?.id ?? null);
+
   async function moveHere() {
     busy = true;
     error = "";
     try {
-      await api.move(item.kind, item.id, here.id);
-      onclose(true);
+      // Moves it, says so, and offers Undo.
+      await moveItem(item, { id: here.id, name: here.id === null ? t("nav.mine") : here.name }, from);
+      onclose(false);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -56,64 +64,98 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose(false)} />
-
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-  role="presentation"
-  onclick={(e) => e.target === e.currentTarget && onclose(false)}
->
-  <div
-    class="w-full max-w-md rounded-lg border border-white/10 bg-[#12151c] p-5 shadow-xl"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="move-title"
-  >
-    <div class="flex items-center justify-between mb-4">
-      <h2 id="move-title" class="font-semibold truncate">Move “{item.name}”</h2>
-      <button class="text-white/50 hover:text-white/90" aria-label="Close" onclick={() => onclose(false)}>✕</button>
-    </div>
-
-    <nav class="flex flex-wrap items-center gap-1 text-sm text-white/60 mb-3">
-      {#each stack as c, i}
-        {#if i > 0}<span class="text-white/25">/</span>{/if}
-        <button class="hover:text-white/90" onclick={() => (stack = stack.slice(0, i + 1))}>{c.name}</button>
-      {/each}
-    </nav>
-
-    <div class="h-56 overflow-y-auto rounded-md border border-white/10 mb-4">
-      {#if loading}
-        <p class="p-3 text-white/40 text-sm">Loading…</p>
-      {:else if folders.length === 0}
-        <p class="p-3 text-white/40 text-sm">No sub-folders.</p>
-      {:else}
-        {#each folders as f (f.id)}
-          <button
-            class="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-white/5"
-            onclick={() => (stack = [...stack, { id: f.id, name: f.name, role: f.role }])}
-          >
-            <span>📁</span><span class="flex-1 truncate">{f.name}</span>
-            {#if f.role === "viewer"}<span class="text-[10px] uppercase text-white/40">view only</span>{/if}
-          </button>
-        {/each}
-      {/if}
-    </div>
-
-    {#if error}<p class="text-red-400 text-sm mb-3">{error}</p>{/if}
-
-    <div class="flex items-center justify-between gap-3">
-      <p class="text-xs text-white/40">
-        {#if isSharedTop}Open a folder to move into it.
-        {:else if here.id === null && item.role !== "owner"}Only the owner can move this to Home.
-        {:else if here.id !== null && here.role === "viewer"}You can only view this folder.
-        {/if}
-      </p>
-      <button
-        disabled={!canDrop || busy}
-        onclick={moveHere}
-        class="px-3 py-1.5 rounded-md bg-amber-500 text-black text-sm font-medium hover:bg-amber-400 disabled:opacity-40"
-        >Move here</button
+<Dialog title={t("move.title", { name: item.name })} onclose={() => onclose(false)} locked={busy}>
+  <nav class="crumbs" aria-label={t("gallery.path")}>
+    {#each stack as c, i (i)}
+      {#if i > 0}<Icon name="chevron-right" size={12} class="sep" />{/if}
+      <button class:cur={i === stack.length - 1} onclick={() => (stack = stack.slice(0, i + 1))}
+        >{i === 0 ? (c.role === "owner" ? t("nav.mine") : t("nav.shared")) : c.name}</button
       >
-    </div>
+    {/each}
+  </nav>
+
+  <div class="box">
+    {#if loading}
+      <p class="dim">{t("common.loading")}</p>
+    {:else if folders.length === 0}
+      <p class="dim">{t("move.noSub")}</p>
+    {:else}
+      {#each folders as f (f.id)}
+        <button class="row" onclick={() => (stack = [...stack, { id: f.id, name: f.name, role: f.role }])}>
+          <Icon name="folder" size={15} />
+          <span class="truncate grow" dir="auto">{f.name}</span>
+          {#if f.role === "viewer"}<span class="badge">{t("move.viewOnly")}</span>{/if}
+          <Icon name="chevron-right" size={12} />
+        </button>
+      {/each}
+    {/if}
   </div>
-</div>
+
+  {#if error}<p class="error">{error}</p>{/if}
+
+  {#snippet footer()}
+    <p class="why dim">
+      {#if isSharedTop}{t("move.openFirst")}
+      {:else if here.id === null && item.role !== "owner"}{t("move.ownerOnly")}
+      {:else if here.id !== null && here.role === "viewer"}{t("move.viewerFolder")}
+      {/if}
+    </p>
+    <button class="btn" onclick={() => onclose(false)}>{t("common.cancel")}</button>
+    <button disabled={!canDrop || busy} onclick={moveHere} class="btn primary">{t("move.here")}</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    font-size: var(--fs-sm);
+  }
+  .crumbs button {
+    padding-block: 2px;
+    padding-inline: 6px;
+    border-radius: 5px;
+    color: var(--mu);
+  }
+  .crumbs button:hover,
+  .crumbs button.cur {
+    color: var(--tx);
+  }
+  .crumbs :global(.sep) {
+    color: var(--mu-2);
+  }
+  .box {
+    block-size: 240px;
+    overflow-y: auto;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+  }
+  .box p {
+    padding: 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    inline-size: 100%;
+    min-block-size: 38px;
+    padding-inline: 12px;
+    color: var(--tx);
+  }
+  .row:hover {
+    background: var(--raise-2);
+  }
+  .row :global(.icon) {
+    color: var(--mu-2);
+  }
+  .grow {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .why {
+    flex: 1;
+    font-size: var(--fs-xs);
+  }
+</style>

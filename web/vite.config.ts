@@ -4,11 +4,10 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import tailwindcss from "@tailwindcss/vite";
 
 // The build output is embedded into the Go binary (internal/webui/dist).
 export default defineConfig({
-  plugins: [svelte(), tailwindcss(), serviceWorker()],
+  plugins: [svelte(), serviceWorker()],
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,

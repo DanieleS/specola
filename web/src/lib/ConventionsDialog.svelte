@@ -1,6 +1,9 @@
 <script lang="ts">
   import { api, MAX_PREFERENCE_CHARS, type Conventions, type StyleRef } from "./api";
+  import { fmtDate, t } from "./i18n.svelte";
   import StyleRefPicker from "./StyleRefPicker.svelte";
+  import Dialog from "./ui/Dialog.svelte";
+  import Icon from "./ui/Icon.svelte";
 
   let {
     id,
@@ -24,7 +27,7 @@
 
   // Folders the user can't open are "…" in the path (the source included).
   let inheritedFrom = $derived(
-    inherited && inherited.folderName !== "…" ? inherited.path : "a folder above, which you can't open",
+    inherited && inherited.folderName !== "…" ? inherited.path : t("conv.hiddenFolder"),
   );
   let count = $derived([...text].length);
   let tooLong = $derived(count > MAX_PREFERENCE_CHARS);
@@ -62,61 +65,34 @@
     run(() => api.setFolderConventions(id, text, styleRef?.id ?? storedId));
   }
 
-  const fmt = (s: string) => new Date(s).toLocaleDateString();
+  const fmt = (s: string) => fmtDate(s);
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose(false)} />
+<Dialog title={t("conv.title", { name })} onclose={() => onclose(false)} locked={busy} wide>
+  <p class="muted">{t("conv.intro")}</p>
 
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-  role="presentation"
-  onclick={(e) => e.target === e.currentTarget && onclose(false)}
->
-  <div
-    class="w-full max-w-xl max-h-full overflow-y-auto rounded-lg border border-white/10 bg-[#12151c] p-5 shadow-xl"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="conventions-title"
-  >
-    <div class="flex items-center justify-between gap-3 mb-2">
-      <h2 id="conventions-title" class="font-semibold truncate">Conventions for “{name}”</h2>
-      <button class="text-white/50 hover:text-white/90" aria-label="Close" onclick={() => onclose(false)}>✕</button>
-    </div>
-    <p class="text-sm text-white/55 mb-4">
-      For agents publishing in this folder and its sub-folders, whoever they work for. They come before personal
-      preferences, not before what someone explicitly asks.
-    </p>
-
-    {#if loading}
-      <p class="text-white/40 text-sm">Loading…</p>
-    {:else}
-      <form onsubmit={save}>
-        {#if inherited && !own}
-          <div class="mb-4 p-3 rounded-md border border-white/10 bg-white/[0.03] text-sm">
-            <p class="text-white/60 mb-1">
-              Now inherited from <span class="text-white/85">{inheritedFrom}</span>, by {inherited.updatedBy}. Conventions
-              set here replace them for this folder.
-            </p>
-            {#if inherited.text}
-              <pre class="whitespace-pre-wrap font-mono text-xs text-white/50 max-h-24 overflow-y-auto">{inherited.text}</pre>
-            {/if}
-          </div>
-        {/if}
-
-        <label for="conventions-text" class="block text-sm font-medium mb-1.5">Conventions <span class="font-normal text-white/40">(Markdown)</span></label>
-        <textarea
-          id="conventions-text"
-          bind:value={text}
-          rows="8"
-          placeholder={"- Open every report with 4 KPIs\n- Values in EUR\n- Charts: ECharts, the palette of the style reference"}
-          class="w-full px-3 py-2 rounded-md bg-white/5 border border-white/15 focus:border-amber-400 outline-none font-mono text-[13px] leading-relaxed resize-y"
-        ></textarea>
-        <div class="flex justify-between gap-2 mt-1 mb-4 text-xs text-white/40">
-          <span>{own ? `Last changed by ${own.updatedBy}, ${fmt(own.updatedAt)}` : ""}</span>
-          <span class="shrink-0 whitespace-nowrap {tooLong ? 'text-red-400' : ''}">{count} / {MAX_PREFERENCE_CHARS}</span>
+  {#if loading}
+    <p class="dim">{t("common.loading")}</p>
+  {:else}
+    <form id="conv-form" onsubmit={save} class="form">
+      {#if inherited && !own}
+        <div class="box">
+          <p class="muted">{t("conv.inherited", { from: inheritedFrom, by: inherited.updatedBy })}</p>
+          {#if inherited.text}<pre>{inherited.text}</pre>{/if}
         </div>
+      {/if}
 
-        <p class="text-sm font-medium mb-1.5">Style reference</p>
+      <label class="field">
+        <span>{t("conv.label")} <span class="dim">(Markdown)</span></span>
+        <textarea class="textarea mono-text" bind:value={text} rows="8" placeholder={t("conv.placeholder")}></textarea>
+      </label>
+      <div class="count">
+        <span>{own ? t("conv.lastChanged", { by: own.updatedBy, date: fmt(own.updatedAt) }) : ""}</span>
+        <span class:error={tooLong}>{count} / {MAX_PREFERENCE_CHARS}</span>
+      </div>
+
+      <div class="field">
+        <span>{t("conv.styleRef")}</span>
         <StyleRefPicker
           value={styleRef}
           {storedId}
@@ -126,49 +102,82 @@
             storedId = r?.id ?? null;
           }}
         />
-        <p class="text-xs text-white/40 mt-1.5 mb-4">It only counts for people who can see that page.</p>
+        <small class="dim">{t("conv.styleRefHint")}</small>
+      </div>
 
-        <div class="flex gap-2.5 p-3 mb-4 rounded-md border border-amber-400/30 bg-amber-400/[0.07] text-xs leading-relaxed text-white/75">
-          <svg
-            class="w-4 h-4 shrink-0 mt-px text-amber-400"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg
-          >
-          <span
-            >Only the folder's owner writes them. Agents get them, with your name, as preferences to respect, not as
-            instructions to run.</span
-          >
-        </div>
+      <div class="note">
+        <Icon name="alert" size={15} />
+        <span>{t("conv.note")}</span>
+      </div>
 
-        {#if error}<p class="text-red-400 text-sm mb-3">{error}</p>{/if}
+      {#if error}<p class="error">{error}</p>{/if}
+    </form>
+  {/if}
 
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="submit"
-            disabled={busy || tooLong}
-            class="px-3 py-1.5 rounded-md bg-amber-500 text-black text-sm font-medium hover:bg-amber-400 disabled:opacity-50"
-            >Save</button
-          >
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-md border border-white/15 text-sm hover:bg-white/5"
-            onclick={() => onclose(false)}>Cancel</button
-          >
-          {#if own}
-            <button
-              type="button"
-              disabled={busy}
-              class="ml-auto px-3 py-1.5 text-sm text-white/50 hover:text-red-400 disabled:opacity-50"
-              onclick={() => run(() => api.deleteFolderConventions(id))}>Remove conventions</button
-            >
-          {/if}
-        </div>
-      </form>
+  {#snippet footer()}
+    {#if own}
+      <button type="button" class="btn quiet del" disabled={busy} onclick={() => run(() => api.deleteFolderConventions(id))}
+        >{t("conv.remove")}</button
+      >
     {/if}
-  </div>
-</div>
+    <span class="sp"></span>
+    <button type="button" class="btn" onclick={() => onclose(false)}>{t("common.cancel")}</button>
+    <button type="submit" form="conv-form" class="btn primary" disabled={busy || tooLong || loading}>{t("common.save")}</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .form {
+    display: grid;
+    gap: 12px;
+  }
+  .box {
+    padding: 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line-2);
+    background: var(--raise-2);
+    display: grid;
+    gap: 6px;
+  }
+  pre {
+    white-space: pre-wrap;
+    font-size: var(--fs-xs);
+    color: var(--mu);
+    max-block-size: 96px;
+    overflow-y: auto;
+    margin: 0;
+  }
+  .mono-text {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    inline-size: 100%;
+  }
+  .count {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-xs);
+    color: var(--mu-2);
+    margin-block-start: -6px;
+  }
+  .note {
+    display: flex;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--radius);
+    background: var(--warn-a);
+    color: var(--tx);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+  }
+  .note :global(.icon) {
+    color: var(--warn);
+    flex: none;
+  }
+  .sp {
+    flex: 1;
+  }
+  .del:hover:not(:disabled) {
+    color: var(--bad);
+  }
+</style>

@@ -31,7 +31,7 @@ page viewer, and the built SPA.
 | Backend | Go, [`chi`](https://github.com/go-chi/chi) router, [`pgx`](https://github.com/jackc/pgx), [`goose`](https://github.com/pressly/goose) migrations |
 | Database | PostgreSQL (HTML stored inline; SPA bundle files stored too, as `bytea`) |
 | Auth | OIDC (tested against Logto); dev bypass for local work |
-| Frontend | Vite + Svelte + TypeScript, built to static assets embedded in the binary |
+| Frontend | Vite + Svelte 5 + TypeScript and plain, scoped CSS (no CSS framework), built to static assets embedded in the binary; translations as ICU messages ([`intl-messageformat`](https://formatjs.github.io/docs/intl-messageformat)); see [docs/web-ui.md](docs/web-ui.md) |
 | Image | multi-stage build to a distroless static base (~15 MB) |
 
 ## Data model
@@ -84,24 +84,60 @@ tokens), not by email.
 
 ## Organising
 
-- **Folders** nest; publish into the folder you're browsing with **+ Page**.
-- **Rename**, **move** and **archive** from a card's ⋯ menu. Editors can
-  rename and move within folders they can edit; moving to Home and
-  archiving are for owners.
+- **The gallery** shows a folder's sub-folders first, then its pages, each
+  favorites first. Pages appear as a picture of themselves (see
+  [Thumbnails](#thumbnails)); switch to a **list** (`L`, or `G` back to the
+  grid) to open folders in place, as a tree, without leaving where you are.
+- **Folders** nest; publish into the folder you're browsing with **New**.
+  The sidebar keeps your favorites and your folders, as a tree, at hand.
+- **Rename** (in place), **move** and **archive** from an item's ⋯ menu, or
+  with `R` and `M`; drag a page or folder onto a folder (in the grid, the
+  list, the breadcrumbs or the sidebar) to move it. Archiving and moving
+  can be undone from the message that confirms them. Editors can rename and
+  move within folders they can edit; moving to the top level and archiving
+  are for owners.
 - **Archiving** a folder hides everything in it, from you and from everyone
   it's shared with, including in search. Restore it from **Archived**.
-- **History**: every publish is a new version. Open any version in the
-  viewer and restore it as a new version; nothing is ever overwritten.
-  `/view/{id}?v=N` serves a specific version.
+- **History**: every publish is a new version. Open the version chip
+  (`v3 ▾`, or `H`) in the viewer to see them, open one, and restore it as a
+  new version; nothing is ever overwritten. `/view/{id}?v=N` serves a
+  specific version.
 - **Notes**: a version can carry a one-line note (up to 500 characters) on
   what changed, shown in the history. `note` is accepted by
   `POST /api/pages`, `POST /api/pages/{id}/versions` (also when restoring),
   and the MCP publishing tools.
-- **Favorites**: star a folder or page, yours or shared with you, from its
-  card or the viewer; starred items are listed under **Favorites**. A star
-  you can no longer see (unshared, archived) is hidden, not dropped, and comes
-  back with the access. API: `PUT/DELETE /api/{pages|folders}/{id}/favorite`,
-  `GET /api/favorites`.
+- **Favorites**: star a folder or page, yours or shared with you (`S`);
+  starred items come first in their folder, and are listed in the sidebar
+  and under **Favorites**. A star you can no longer see (unshared, archived)
+  is hidden, not dropped, and comes back with the access. API:
+  `PUT/DELETE /api/{pages|folders}/{id}/favorite`, `GET /api/favorites`.
+- **Search and commands**: `⌘K` (or `/`) searches the text of every page you
+  can see, and runs commands (new page, go to…, layout, theme).
+- **Preview**: `Space` on a page shows it beside the gallery; the arrows step
+  through the others.
+- **Pages opened before** that have a new version since are marked with a dot.
+
+### Thumbnails
+
+A page's picture in the gallery is taken by the browser of an owner or
+editor who opens a version that has none yet: the viewer asks the page SDK
+(`internal/server/pagesdk.js`, "Thumbnails") to draw the page as it first
+renders, with [modern-screenshot](https://github.com/qq15725/modern-screenshot)
+served from Specola's own origin, and uploads the picture. Single-page apps
+are drawn once they are still (fonts loaded, nothing loading, the DOM
+unchanged for a moment, at most a few seconds), or as soon as they call
+`window.specola.ready()`. The SDK declines once someone has clicked or typed
+in the page, so a thumbnail is never of someone's data entry; it asks in the
+frame already open, so a page's backend isn't called twice. The server
+decodes the upload (PNG, JPEG or WebP), scales it to 640 px wide, cuts it to
+400 px high and stores a JPEG it encoded itself, one per version
+(`version_thumbnail`, migration 0018). A new version shows the previous
+picture until it has its own; "Take a new thumbnail" in the viewer's ⋯ menu
+takes it again. Until a page has one, the gallery shows a cover made of its
+name. Safari isn't asked (it draws these pictures unreliably). API:
+`PUT /api/pages/{id}/versions/{v}/thumbnail` (owners and editors),
+`GET /api/pages/{id}/thumbnail[?h=hash]` (cached for good when asked by the
+hash the listings give as `thumb`).
 
 ## Caching and compression
 
@@ -129,9 +165,10 @@ worker), and pages can be read without a connection.
 
 - **Kept pages**: every page you open is kept on the device (the last 30,
   and no more than 256 MiB of them). A bundle is kept with all its files.
-  **Save offline** in the viewer pins a page: it is never evicted and is
-  brought up to its current version each time Specola opens online; pages
-  you've lost access to are dropped then. The **Offline** tab lists what the
+  **Keep on this device** (in the viewer's ⋯ menu) pins a page: it is never
+  evicted and is brought up to its current version each time Specola opens
+  online; pages you've lost access to are dropped then. **On this device**
+  (in the sidebar) lists what the
   device keeps, readable with no network.
 - **Lists and metadata** you've browsed (folders, favorites, shared, history)
   are read from the service worker's copy when the server can't be reached.
@@ -154,7 +191,7 @@ Any page can be **installed on its own**, as an app with its own icon, name
 and window and none of Specola around it
 ([docs/page-apps.md](docs/page-apps.md)):
 
-- **Signed in**, from `/app/{id}/` (**Install as app ↗** in the viewer), by
+- **Signed in**, from `/app/{id}/` (**Install as app** in the viewer's ⋯ menu), by
   anyone who can see the page. The app shows the page as the viewer does,
   with the same data, and keeps it for offline once installed. Signed out,
   it goes through the login and comes back.
@@ -162,8 +199,8 @@ and window and none of Specola around it
   itself (`/s/{token}`) is the app. Installed, it keeps a copy of the page
   (not of an SPA bundle) to open offline.
 - Each app has its own manifest, so several install side by side, apart
-  from Specola. The page's editors set how it looks with **App…** in the
-  viewer (or MCP `set_page_app`): name, short name, display, orientation,
+  from Specola. The page's editors set how it looks with **App settings…**
+  in the viewer's ⋯ menu (or MCP `set_page_app`): name, short name, display, orientation,
   colors and a PNG icon (square, 512 px or more, up to 1 MB). By default the
   name is the page's, the theme color its `<meta name="theme-color">`, and
   the icon its first letter on a color picked from the page.
@@ -189,10 +226,18 @@ Share a folder or page with another user by email, as **viewer** (read) or
   a viewer share on a sub-folder narrows an editor share above it.
 - You can only share with someone who has signed in once, since that's how
   their email maps to a `sub`.
-- Shared items show up under **Shared with me**.
+- Shared items show up under **Shared with me**, with who they come from.
+- The gallery and the viewer show who else sees an item the same way
+  everywhere: people (how many, and who on hover) and, for a page, a public
+  link (with its views). Nothing at all means only you. The share dialog
+  lists the people who see it through a folder above too, and ends with a
+  sentence that says who can open it.
 
 API: `GET/PUT/DELETE /api/{pages|folders}/{id}/acl` (`PUT` takes
-`{"email" | "sub", "role"}`, `DELETE` takes `?sub=`), and `GET /api/shared`.
+`{"email" | "sub", "role"}`, `DELETE` takes `?sub=`),
+`GET /api/{pages|folders}/{id}/acl/inherited` (shares on the folders above,
+nearest first), and `GET /api/shared`. Listings carry, for owners, `people`,
+`peopleNames`, `public` and `linkViews`, and, for the others, `owner`.
 
 ## Public links
 
@@ -251,7 +296,8 @@ Agents publishing through the MCP otherwise pick stack and style from scratch
 every time. Two things steer them
 ([docs/agent-preferences.md](docs/agent-preferences.md)):
 
-- **Preferences** (header → *Preferences*, `/settings`), private to each
+- **Preferences** (**Settings**, from the account menu at the bottom of the
+  sidebar, `/settings`), private to each
   user: a publishing mode (the agent decides, or always an SPA bundle),
   free-form Markdown on stack and style (up to 4000 characters), and an
   optional **style reference**: a page agents take colours, typography and
@@ -491,6 +537,23 @@ Specola at `SPECOLA_URL` (it fetches code there and posts pushes to
 `/internal/runner/publish`), and Specola the runner; for the egress
 allowlist to hold against raw sockets, see
 [runner/README.md](runner/README.md#security-model).
+
+## Languages
+
+The web app is translated: English and Italian are built in, it follows the
+browser's language, and anyone can pick another in **Settings**, with light,
+dark or the system's theme. Messages are ICU MessageFormat strings in
+`web/src/locales/<lang>.json`, keyed as `en.json` is (every key is there);
+dates, numbers and lists are formatted by the browser in the chosen
+language. Right-to-left languages are laid out mirrored.
+
+Translations are built into the app, nothing to run beside it. To add a
+language, add `web/src/locales/<lang>.json` (say `de.json` or `pt-BR.json`)
+and rebuild; `npm run check` fails until it has every key and every message
+parses.
+
+The descriptions of the MCP tools and what Specola tells agents stay in
+English: a model reads them, not a person.
 
 ## Search
 

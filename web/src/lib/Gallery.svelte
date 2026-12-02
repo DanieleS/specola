@@ -1,21 +1,39 @@
 <script lang="ts">
-  import { api, HttpError, type SearchResult, type TreeItem } from "./api";
+  // The library: a tab's top (your pages, shared with you, favorites, on
+  // this device, archived) or a folder, as a grid of pictures or a list that
+  // opens folders in place. Folders come first, then pages; favorites first
+  // within each.
+  import { untrack } from "svelte";
+  import { api, HttpError, type TreeItem } from "./api";
   import ConventionsDialog from "./ConventionsDialog.svelte";
+  import { setGallery } from "./gallery/context";
+  import ItemRow from "./gallery/ItemRow.svelte";
+  import ItemTile from "./gallery/ItemTile.svelte";
+  import Peek from "./gallery/Peek.svelte";
+  import { galleryHref, homes, parseGalleryPath, rememberGallery, savedLoc, type Crumb, type GalleryLoc, type Tab } from "./gallerynav";
+  import { fmtNumber, t } from "./i18n.svelte";
+  import {
+    archiveItem,
+    canDropOn,
+    changed,
+    copyLink,
+    endDrag,
+    itemHref,
+    library,
+    moveItem,
+    renameItem,
+    restoreItem,
+    setLayout,
+    startDrag,
+    toggleFavorite,
+  } from "./library.svelte";
   import MoveDialog from "./MoveDialog.svelte";
   import * as offline from "./offline.svelte";
-  import { untrack } from "svelte";
-  import ShareDialog from "./ShareDialog.svelte";
   import { nav, navigate as go } from "./router.svelte";
-  import {
-    galleryHref,
-    homes,
-    parseGalleryPath,
-    rememberGallery,
-    savedLoc,
-    type Crumb,
-    type GalleryLoc,
-    type Tab,
-  } from "./gallerynav";
+  import ShareDialog from "./ShareDialog.svelte";
+  import Icon from "./ui/Icon.svelte";
+  import Menu, { type MenuItem } from "./ui/Menu.svelte";
+  import { toast, toastError } from "./ui/toast.svelte";
 
   let tab = $state<Tab>("mine");
   let stack = $state<Crumb[]>([homes.mine]);
@@ -25,14 +43,31 @@
   let items = $state<TreeItem[]>([]);
   let loading = $state(true);
   let error = $state("");
+
   let sharing = $state<{ kind: "folder" | "page"; id: string; name: string; version?: number } | null>(null);
   let moving = $state<TreeItem | null>(null);
   let conventionsFor = $state<{ id: string; name: string } | null>(null);
-  let menuFor = $state<string | null>(null);
+  let menu = $state<{ it: TreeItem | null; anchor: HTMLElement; items: MenuItem[] } | null>(null);
+  let peeking = $state<TreeItem | null>(null);
+  let selected = $state<string | null>(null);
+  let renaming = $state<string | null>(null);
+  let dropOn = $state<string | null>(null);
+  let folderMenuBtn = $state<HTMLButtonElement>();
 
   let here = $derived(stack[stack.length - 1]);
+  let online = $derived(offline.net.online);
   // Top-level lists (favorites, shared, archived) aren't folders you can add to.
-  let canEdit = $derived(offline.net.online && (here.id !== null ? here.role !== "viewer" : tab === "mine"));
+  let canAdd = $derived(online && (here.id !== null ? here.role !== "viewer" : tab === "mine"));
+  let ownFolder = $derived(here.id !== null && here.role === "owner" && online);
+
+  const tabTitle: Record<Tab, Parameters<typeof t>[0]> = {
+    mine: "nav.mine",
+    favorites: "nav.favorites",
+    shared: "nav.shared",
+    offline: "nav.offline",
+    archived: "nav.archived",
+  };
+  const crumbName = (c: Crumb, i: number) => (i === 0 ? t(tabTitle[tab]) : c.name);
 
   function apply(loc: GalleryLoc) {
     tab = loc.tab;
@@ -45,21 +80,21 @@
   let syncSeq = 0;
   function sync() {
     const at = parseGalleryPath(location.pathname);
-    // Leaving the gallery (a page, the publish form): App shows that.
     if (!at) return;
     const seq = ++syncSeq;
     resolving = false;
     resolveError = "";
+    peeking = null;
     if ("tab" in at) return apply({ tab: at.tab, stack: [homes[at.tab]] });
     const saved = savedLoc(history.state, at.folder);
     if (saved) return apply(saved);
     resolving = true;
     api
       .folderTrail(at.folder)
-      .then((t) => {
+      .then((tr) => {
         if (seq !== syncSeq) return;
-        const home = t.own ? "mine" : "shared";
-        const loc: GalleryLoc = { tab: home, stack: [homes[home], ...t.trail] };
+        const home = tr.own ? "mine" : "shared";
+        const loc: GalleryLoc = { tab: home, stack: [homes[home], ...tr.trail] };
         apply(loc);
         history.replaceState({ ...history.state, gallery: loc }, "");
       })
@@ -67,9 +102,9 @@
         if (seq !== syncSeq) return;
         stack = [homes[tab]];
         resolveError = !offline.net.online
-          ? "This folder isn't kept on this device. Pages you saved or opened recently are under Offline."
+          ? t("gallery.folderNotKept")
           : e instanceof HttpError && e.status === 404
-            ? "This folder doesn't exist, or it isn't shared with you."
+            ? t("gallery.folderMissing")
             : String(e);
       })
       .finally(() => seq === syncSeq && (resolving = false));
@@ -84,10 +119,6 @@
   function navigate(loc: GalleryLoc) {
     const href = galleryHref(loc);
     go(href, { state: { gallery: $state.snapshot(loc) }, replace: href === location.pathname });
-  }
-
-  function reload() {
-    stack = [...stack];
   }
 
   // What this device keeps, newest first; read without the network.
@@ -108,8 +139,10 @@
       ),
   );
 
+  let loadSeq = 0;
   $effect(() => {
     const crumb = stack[stack.length - 1];
+    const v = library.version;
     if (resolving || resolveError) return;
     if (tab === "offline") {
       items = keptItems;
@@ -117,8 +150,14 @@
       error = "";
       return;
     }
-    loading = true;
+    const seq = ++loadSeq;
+    // A change to what is shown reloads quietly; a new place shows loading.
+    untrack(() => {
+      if (!items.length || lastPlace !== placeKey(crumb)) loading = true;
+      lastPlace = placeKey(crumb);
+    });
     error = "";
+    void v;
     const load =
       crumb.id !== null
         ? api.tree(crumb.id)
@@ -130,344 +169,361 @@
               ? api.archived()
               : api.tree(null);
     load
-      .then((d) => (items = d))
-      .catch((e) =>
-        (error = offline.net.online
-          ? String(e)
-          : "This list isn't kept on this device. Pages you saved or opened recently are under Offline."),
-      )
-      .finally(() => (loading = false));
+      .then((d) => {
+        if (seq === loadSeq) items = d;
+      })
+      .catch((e) => {
+        if (seq !== loadSeq) return;
+        error = offline.net.online ? String(e) : t("gallery.listNotKept");
+      })
+      .finally(() => seq === loadSeq && (loading = false));
   });
+  let lastPlace = "";
+  const placeKey = (c: Crumb) => `${tab}:${c.id}`;
 
-  function switchTab(t: Tab) {
-    navigate({ tab: t, stack: [homes[t]] });
-  }
+  const byFav = (a: TreeItem, b: TreeItem) => Number(!!b.favorite) - Number(!!a.favorite);
+  let folders = $derived(items.filter((i) => i.kind === "folder").sort(byFav));
+  let pages = $derived(items.filter((i) => i.kind !== "folder").sort(byFav));
+
+  // A folder just made from the sidebar: offer its name at once.
+  $effect(() => {
+    const id = library.renaming;
+    if (id && items.some((i) => i.id === id)) {
+      renaming = id;
+      library.renaming = null;
+    }
+  });
 
   function open(it: TreeItem) {
     if (tab === "archived") return;
     if (it.kind === "folder") navigate({ tab, stack: [...stack, { id: it.id, name: it.name, role: it.role }] });
-    else go(`/page/${it.id}`);
+    else go(itemHref(it));
   }
 
   function goTo(i: number) {
     if (i < stack.length - 1) navigate({ tab, stack: stack.slice(0, i + 1) });
   }
 
-  async function act(fn: () => Promise<unknown>) {
-    menuFor = null;
+  async function newFolder() {
     try {
-      await fn();
-      reload();
+      const { id } = await api.createFolder(t("gallery.newFolderName"), here.id);
+      library.renaming = id;
+      changed();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      toastError(e);
     }
   }
 
-  function newFolder() {
-    const name = prompt("Folder name");
-    if (name) act(() => api.createFolder(name, here.id));
+  function itemMenu(it: TreeItem, anchor: HTMLElement) {
+    selected = it.id;
+    const own = it.role === "owner";
+    const edit = it.role !== "viewer";
+    const list: MenuItem[] = [
+      { label: t("menu.open"), icon: "external", kbd: "↵", run: () => open(it) },
+      ...(it.kind === "page" ? [{ label: t("gallery.peek"), icon: "eye" as const, kbd: t("kbd.space"), run: () => (peeking = it) }] : []),
+      {
+        label: it.favorite ? t("menu.unstar") : t("menu.star"),
+        icon: "star",
+        kbd: "S",
+        run: () => toggleFavorite(it),
+      },
+      "separator",
+      ...(edit && online ? [{ label: t("menu.rename"), icon: "pen" as const, kbd: "R", run: () => (renaming = it.id) }] : []),
+      ...(edit && online ? [{ label: t("menu.move"), icon: "move" as const, kbd: "M", run: () => (moving = it) }] : []),
+      ...(own && online
+        ? [
+            {
+              label: t("menu.share"),
+              icon: "people" as const,
+              run: () => (sharing = { kind: it.kind, id: it.id, name: it.name, version: it.version }),
+            },
+          ]
+        : []),
+      ...(own && online && it.kind === "folder"
+        ? [{ label: t("menu.conventions"), icon: "sliders" as const, run: () => (conventionsFor = { id: it.id, name: it.name }) }]
+        : []),
+      { label: t("menu.copyLink"), icon: "link", run: () => copyLink(it) },
+      ...(own && online ? ["separator" as const, { label: t("menu.archive"), icon: "archive" as const, danger: true, run: () => archiveItem(it) }] : []),
+    ];
+    menu = { it, anchor, items: list };
   }
 
-  function rename(it: TreeItem) {
-    const name = prompt(`Rename “${it.name}”`, it.name);
-    if (name && name.trim() !== it.name) act(() => api.rename(it.kind, it.id, name.trim()));
+  function folderMenu() {
+    if (!folderMenuBtn || here.id === null) return;
+    const f: TreeItem = { id: here.id, kind: "folder", name: here.name, slug: "", updatedAt: "", role: here.role, shared: false };
+    menu = {
+      it: null,
+      anchor: folderMenuBtn,
+      items: [
+        { label: t("menu.conventions"), icon: "sliders", run: () => (conventionsFor = { id: f.id, name: f.name }) },
+        { label: t("menu.copyLink"), icon: "link", run: () => copyLink(f) },
+      ],
+    };
   }
 
-  // Flipped in place so the star answers at once; reverted if the call fails.
-  // In Favorites an unstarred item goes on the next reload, not under the cursor.
-  async function toggleFavorite(it: TreeItem) {
-    const on = !it.favorite;
-    it.favorite = on;
+  function rename(it: TreeItem, name: string | null) {
+    renaming = null;
+    if (name !== null) renameItem(it, name);
+  }
+
+  async function removeOffline(it: TreeItem) {
     try {
-      await api.setFavorite(it.kind, it.id, on);
+      await offline.remove(it.id);
+      toast(t("toast.removedOffline", { name: it.name }), { icon: "device" });
     } catch (e) {
-      it.favorite = !on;
-      error = e instanceof Error ? e.message : String(e);
+      toastError(e);
     }
   }
 
-  function archive(it: TreeItem) {
-    const what = it.kind === "folder" ? "This folder and everything in it" : "This page";
-    if (confirm(`Archive “${it.name}”? ${what} will be hidden, also from people it's shared with. You can restore it from Archived.`))
-      act(() => api.archive(it.kind, it.id));
+  // Dragging an item onto a folder (a tile, a row, a crumb, the sidebar).
+  function dragOver(e: DragEvent, f: { id: string | null }) {
+    if (!canDropOn(f.id)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dropOn = f.id ?? "root";
+  }
+  async function drop(e: DragEvent, f: { id: string | null; name: string }) {
+    const d = library.dragging;
+    dropOn = null;
+    if (!d || !canDropOn(f.id)) return;
+    e.preventDefault();
+    endDrag();
+    await moveItem(d, f, d.parent);
   }
 
-  // Search
-  let query = $state("");
-  let results = $state<SearchResult[] | null>(null);
-  let searchError = $state("");
-  let searchSeq = 0;
-
-  // Debounced; a stale response never overwrites a newer one.
-  $effect(() => {
-    const q = query.trim();
-    if (!q) {
-      results = null;
-      return;
-    }
-    const seq = ++searchSeq;
-    const t = setTimeout(() => {
-      api
-        .search(q)
-        .then((r) => seq === searchSeq && ((results = r), (searchError = "")))
-        .catch((e) => seq === searchSeq && (searchError = String(e)));
-    }, 250);
-    return () => clearTimeout(t);
+  setGallery({
+    get tab() {
+      return tab;
+    },
+    get parent() {
+      return here.id;
+    },
+    get renaming() {
+      return renaming;
+    },
+    get dropOn() {
+      return dropOn;
+    },
+    get selected() {
+      return selected;
+    },
+    open,
+    menu: itemMenu,
+    peek: (it) => {
+      selected = it.id;
+      peeking = it;
+    },
+    star: (it) => toggleFavorite(it),
+    rename,
+    restore: (it) => restoreItem(it),
+    removeOffline,
+    dragStart: (e, it, parent) => startDrag(e, it, parent),
+    dragOver,
+    dragLeave: (f) => dropOn === f.id && (dropOn = null),
+    drop,
   });
 
-  const fmt = (s: string) => new Date(s).toLocaleDateString();
-  const subtitle = (it: TreeItem) =>
-    [
-      tab === "archived" && "archived",
-      tab === "offline" && (offline.index.pages[it.id]?.pinned ? "saved" : "recent"),
-      it.kind === "page" && `v${it.version}`,
-      fmt(it.updatedAt),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  const tabClass = (t: Tab) =>
-    "px-3 py-1.5 rounded-md whitespace-nowrap " + (tab === t ? "bg-white/10 text-white" : "text-white/50 hover:text-white/80");
-  const btn = "text-sm px-3 py-1.5 rounded-md border border-white/15 hover:bg-white/5";
-  const menuItem = "block w-full text-left px-3 py-1.5 text-sm hover:bg-white/10";
+  // Keyboard: arrows move between items, Enter opens, Space previews, S
+  // stars, R renames, M moves, G and L switch the layout.
+  function keys(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, select, [contenteditable], [role=menu], [role=dialog]")) return;
+    if (menu || sharing || moving || conventionsFor) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const code = e.code;
+    if (k === "/") {
+      e.preventDefault();
+      library.palette = true;
+      return;
+    }
+    if (code === "KeyG" || k === "g") return setLayout("grid");
+    if (code === "KeyL" || k === "l") return setLayout("list");
+    const all = [...document.querySelectorAll<HTMLElement>("#gallery-items [data-item]")];
+    const cur = target.closest<HTMLElement>("[data-item]");
+    const it = cur ? findItem(cur.dataset.item!) : null;
+    if (peeking && (k === "ArrowDown" || k === "ArrowRight" || k === "ArrowUp" || k === "ArrowLeft")) {
+      e.preventDefault();
+      const next = stepPage(peeking, k === "ArrowDown" || k === "ArrowRight" ? 1 : -1);
+      if (next) peeking = next;
+      return;
+    }
+    if (it) {
+      if (k === " " && it.kind === "page" && tab !== "archived") {
+        e.preventDefault();
+        peeking = peeking?.id === it.id ? null : it;
+        return;
+      }
+      if (code === "KeyS" || k === "s") return toggleFavorite(it);
+      if ((code === "KeyR" || k === "r") && it.role !== "viewer" && online) {
+        e.preventDefault();
+        renaming = it.id;
+        return;
+      }
+      if ((code === "KeyM" || k === "m") && it.role !== "viewer" && online) return void (moving = it);
+    }
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(k)) return;
+    if (library.layout === "list" && (k === "ArrowLeft" || k === "ArrowRight")) return; // folders open and close
+    e.preventDefault();
+    if (!all.length) return;
+    if (!cur) return focusItem(all[0]);
+    const i = all.indexOf(cur);
+    let n = i;
+    const rtl = getComputedStyle(cur).direction === "rtl";
+    if (library.layout === "list" || k === "ArrowLeft" || k === "ArrowRight") {
+      const fwd = k === "ArrowDown" || (k === "ArrowRight") !== rtl;
+      n = i + (fwd ? 1 : -1);
+    } else {
+      const x = cur.getBoundingClientRect().left;
+      const dir = k === "ArrowDown" ? 1 : -1;
+      for (let j = i + dir; j >= 0 && j < all.length; j += dir) {
+        if (Math.abs(all[j].getBoundingClientRect().left - x) < 6) {
+          n = j;
+          break;
+        }
+      }
+    }
+    const el = all[Math.max(0, Math.min(all.length - 1, n))];
+    focusItem(el);
+  }
+
+  function focusItem(el: HTMLElement) {
+    const f = el.matches("[tabindex]") ? el : el.querySelector<HTMLElement>("[tabindex='0'], a[href]");
+    f?.focus();
+    selected = el.dataset.item ?? null;
+  }
+
+  function findItem(id: string): TreeItem | null {
+    return items.find((x) => x.id === id) ?? null;
+  }
+
+  function stepPage(from: TreeItem, d: number): TreeItem | null {
+    const i = pages.findIndex((p) => p.id === from.id);
+    return pages[i + d] ?? null;
+  }
+
+  let count = $derived(items.length);
+  let emptyText = $derived(
+    tab === "favorites" && here.id === null
+      ? t("gallery.emptyFavorites")
+      : tab === "shared" && here.id === null
+        ? t("gallery.emptyShared")
+        : tab === "archived"
+          ? t("gallery.emptyArchived")
+          : tab === "offline"
+            ? t("gallery.emptyOffline")
+            : t("gallery.empty"),
+  );
 </script>
 
-<svelte:window onclick={() => (menuFor = null)} />
+<svelte:window onkeydown={keys} />
 
-<div class="max-w-5xl mx-auto px-5 py-6">
-  <div class="flex flex-wrap items-center justify-between gap-3 text-sm mb-4">
-    <div class="flex gap-1 max-w-full overflow-x-auto">
-      <button class={tabClass("mine")} onclick={() => switchTab("mine")}>My pages</button>
-      <button class={tabClass("favorites")} onclick={() => switchTab("favorites")}>Favorites</button>
-      <button class={tabClass("shared")} onclick={() => switchTab("shared")}>Shared with me</button>
-      {#if offline.supported}
-        <button class={tabClass("offline")} onclick={() => switchTab("offline")}>Offline</button>
+<div class="bar">
+  <button class="icon-btn burger" aria-label={t("app.menu")} onclick={() => (library.navOpen = true)}><Icon name="menu" size={18} /></button>
+  <nav class="crumbs" aria-label={t("gallery.path")}>
+    {#each stack as c, i (i)}
+      {#if i > 0}<Icon name="chevron-right" size={12} class="sep" />{/if}
+      {#if i === stack.length - 1}
+        <h1 class="cur" dir="auto" aria-current="page">{crumbName(c, i)}</h1>
+      {:else}
+        <button
+          class="crumb"
+          class:drop={dropOn === (c.id ?? "root")}
+          dir="auto"
+          onclick={() => goTo(i)}
+          ondragover={(e) => (c.id !== null || tab === "mine") && dragOver(e, c)}
+          ondragleave={() => (dropOn = null)}
+          ondrop={(e) => drop(e, { id: c.id, name: crumbName(c, i) })}>{crumbName(c, i)}</button
+        >
       {/if}
-      <button class={tabClass("archived")} onclick={() => switchTab("archived")}>Archived</button>
-    </div>
-    <input
-      type="search"
-      bind:value={query}
-      placeholder="Search pages"
-      aria-label="Search pages"
-      class="w-full sm:w-64 px-3 py-1.5 rounded-md bg-white/5 border border-white/15 focus:border-amber-400 outline-none"
-    />
+    {/each}
+    {#if !loading && !resolving}<span class="n mono" aria-label={t("gallery.count", { n: count })}>{fmtNumber(count)}</span>{/if}
+  </nav>
+  <span class="sp"></span>
+  {#if ownFolder}
+    <button
+      class="btn hide-s"
+      onclick={() => here.id && (sharing = { kind: "folder", id: here.id, name: here.name })}
+      title={t("menu.share")}><Icon name="people" size={15} />{t("gallery.share")}</button
+    >
+    <button
+      bind:this={folderMenuBtn}
+      class="icon-btn"
+      aria-label={t("gallery.folderActions")}
+      aria-haspopup="menu"
+      aria-expanded="false"
+      onclick={folderMenu}><Icon name="more" /></button
+    >
+  {/if}
+  <div class="seg" role="group" aria-label={t("gallery.layout")}>
+    <i class:list={library.layout === "list"}></i>
+    <button aria-pressed={library.layout === "grid"} aria-label={t("gallery.grid")} title={t("gallery.gridHint")} onclick={() => setLayout("grid")}
+      ><Icon name="grid" size={15} /></button
+    >
+    <button aria-pressed={library.layout === "list"} aria-label={t("gallery.list")} title={t("gallery.listHint")} onclick={() => setLayout("list")}
+      ><Icon name="list" size={15} /></button
+    >
   </div>
-
-  {#if query.trim()}
-    {#if searchError}
-      <p class="text-red-400">{searchError}</p>
-    {:else if results === null}
-      <p class="text-white/40">Searching…</p>
-    {:else if results.length === 0}
-      <p class="text-white/40 py-10 text-center">No pages match “{query.trim()}”.</p>
-    {:else}
-      <ul class="space-y-2">
-        {#each results as r (r.id)}
-          <li>
-            <a
-              href={`/page/${r.id}`}
-              class="block p-4 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 transition"
-            >
-              <div class="flex items-center gap-2">
-                <span class="font-medium truncate">{r.name}</span>
-                <span class="text-xs text-white/40">v{r.version}</span>
-                {#if r.role !== "owner"}
-                  <span class="text-[10px] uppercase tracking-wide text-white/50 border border-white/15 rounded px-1.5 py-0.5"
-                    >{r.role}</span
-                  >
-                {/if}
-              </div>
-              {#if r.snippet}
-                <!-- Safe: the server escapes the text and only adds <mark> tags. -->
-                <p class="snippet text-sm text-white/60 mt-1">{@html r.snippet}</p>
-              {/if}
-            </a>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  {:else}
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <nav class="flex items-center gap-1 text-sm text-white/60 min-w-0">
-        {#each stack as c, i}
-          {#if i > 0}<span class="text-white/25">/</span>{/if}
-          <button class="hover:text-white/90 truncate" onclick={() => goTo(i)}>{c.name}</button>
-        {/each}
-      </nav>
-      <div class="flex flex-wrap gap-2" class:hidden={resolving || resolveError}>
-        {#if here.id !== null && here.role === "owner" && offline.net.online}
-          <button class={btn} onclick={() => here.id && (sharing = { kind: "folder", id: here.id, name: here.name })}
-            >Share</button
-          >
-          <button
-            class={btn}
-            title="What agents should use when they publish in this folder"
-            onclick={() => here.id && (conventionsFor = { id: here.id, name: here.name })}>Conventions</button
-          >
-        {/if}
-        {#if canEdit}
-          <button class={btn} onclick={newFolder}>+ Folder</button>
-          <a class={btn} href={here.id ? `/new/${here.id}` : "/new"}>+ Page</a>
-        {/if}
-      </div>
-    </div>
-
-    {#if resolveError}
-      <p class="text-red-400">{resolveError}</p>
-    {:else if loading || resolving}
-      <p class="text-white/40">Loading…</p>
-    {:else if error}
-      <p class="text-red-400">{error}</p>
-    {:else if items.length === 0}
-      <div class="text-center py-20 text-white/40">
-        {#if tab === "favorites" && here.id === null}
-          <p>No favorites yet. Star a page or folder to find it here.</p>
-        {:else if tab === "shared" && here.id === null}
-          <p>Nothing has been shared with you yet.</p>
-        {:else if tab === "archived"}
-          <p>Nothing archived.</p>
-        {:else if tab === "offline"}
-          <p>Nothing kept on this device yet. Pages you open are kept here, and pages you save for offline stay.</p>
-        {:else}
-          <p>Nothing here yet.</p>
-          {#if canEdit}
-            <a href={here.id ? `/new/${here.id}` : "/new"} class="text-amber-400 hover:underline">Publish a page →</a>
-          {/if}
-        {/if}
-      </div>
-    {:else}
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        {#each items as it (it.id)}
-          <div class="relative">
-            <button
-              class="w-full h-full text-left p-4 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 transition"
-              onclick={() => open(it)}
-            >
-              <div class="flex items-start justify-between mb-2">
-                <span class="flex items-center gap-1.5">
-                  <span class="text-2xl">{it.kind === "folder" ? "📁" : "📄"}</span>
-                  {#if it.conventions}
-                    <span class="text-amber-400/80" title="Has conventions for agents">
-                      <svg
-                        class="w-3.5 h-3.5"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        role="img"
-                        aria-label="Has conventions for agents"
-                        ><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle
-                          cx="10"
-                          cy="12"
-                          r="2"
-                        /><circle cx="18" cy="18" r="2" /></svg
-                      >
-                    </span>
-                  {/if}
-                </span>
-                {#if it.role !== "owner"}
-                  <span class="text-[10px] uppercase tracking-wide text-white/50 border border-white/15 rounded px-1.5 py-0.5"
-                    >{it.role}</span
-                  >
-                {:else if it.shared}
-                  <span
-                    class="text-[10px] uppercase tracking-wide text-amber-400/80 border border-amber-400/30 rounded px-1.5 py-0.5"
-                    >shared</span
-                  >
-                {/if}
-              </div>
-              <div class="font-medium truncate">{it.name}</div>
-              <!-- Room on the right for the star and the ⋯ that sit over this line. -->
-              <div class="text-xs text-white/40 mt-1 pr-16">{subtitle(it)}</div>
-              {#if tab === "archived" && it.backendPurgeAt}
-                <!-- Pages dormant long enough lose their backend data (docs/page-backends.md, "Data lifecycle"). -->
-                <div data-purge-notice class="text-xs text-red-300/90 mt-1 pr-16">
-                  {it.kind === "folder" ? "Backend data of pages inside will be deleted from" : "Backend data will be deleted on"}
-                  {new Date(it.backendPurgeAt).toLocaleDateString(undefined, { dateStyle: "long" })}
-                </div>
-              {/if}
-            </button>
-
-            {#if tab === "offline"}
-              <button
-                class="absolute bottom-3 right-3 text-xs px-2 py-1 rounded border border-white/15 hover:bg-white/10"
-                title="Remove the copy kept on this device"
-                onclick={() => offline.remove(it.id)}>Remove</button
-              >
-            {:else if tab !== "archived"}
-              <button
-                class="absolute bottom-3 {it.role === 'viewer' ? 'right-3' : 'right-10'} w-7 h-7 rounded hover:bg-white/10 {it.favorite
-                  ? 'text-amber-400'
-                  : 'text-white/30 hover:text-amber-300'}"
-                aria-label={it.favorite ? `Remove ${it.name} from favorites` : `Add ${it.name} to favorites`}
-                aria-pressed={!!it.favorite}
-                onclick={() => toggleFavorite(it)}>{it.favorite ? "★" : "☆"}</button
-              >
-            {/if}
-            {#if tab === "archived"}
-              <button
-                class="absolute bottom-3 right-3 text-xs px-2 py-1 rounded border border-white/15 hover:bg-white/10"
-                onclick={() => act(() => api.unarchive(it.kind, it.id))}>Restore</button
-              >
-            {:else if it.role !== "viewer" && tab !== "offline"}
-              <button
-                class="absolute bottom-3 right-3 w-7 h-7 rounded text-white/50 hover:text-white hover:bg-white/10"
-                aria-label={`Actions for ${it.name}`}
-                aria-haspopup="menu"
-                aria-expanded={menuFor === it.id}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  menuFor = menuFor === it.id ? null : it.id;
-                }}>⋯</button
-              >
-              {#if menuFor === it.id}
-                <div
-                  role="menu"
-                  tabindex="-1"
-                  class="absolute right-3 top-full -mt-2 z-10 w-36 py-1 rounded-md border border-white/10 bg-[#1a1e27] shadow-lg"
-                  onclick={(e) => e.stopPropagation()}
-                  onkeydown={(e) => e.key === "Escape" && (menuFor = null)}
-                >
-                  <button role="menuitem" class={menuItem} onclick={() => rename(it)}>Rename</button>
-                  <button
-                    role="menuitem"
-                    class={menuItem}
-                    onclick={() => {
-                      menuFor = null;
-                      moving = it;
-                    }}>Move…</button
-                  >
-                  {#if it.role === "owner"}
-                    <button
-                      role="menuitem"
-                      class={menuItem}
-                      onclick={() => {
-                        menuFor = null;
-                        sharing = { kind: it.kind, id: it.id, name: it.name, version: it.version };
-                      }}>Share…</button
-                    >
-                    {#if it.kind === "folder"}
-                      <button
-                        role="menuitem"
-                        class={menuItem}
-                        onclick={() => {
-                          menuFor = null;
-                          conventionsFor = { id: it.id, name: it.name };
-                        }}>Conventions…</button
-                      >
-                    {/if}
-                    <button role="menuitem" class={menuItem + " text-red-300"} onclick={() => archive(it)}>Archive</button>
-                  {/if}
-                </div>
-              {/if}
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
+  {#if canAdd}
+    <button class="btn hide-s" onclick={newFolder}><Icon name="folder-plus" size={15} />{t("gallery.folder")}</button>
+    <a class="btn primary" href={here.id ? `/new/${here.id}` : "/new"}><Icon name="plus" size={14} stroke={2} />{t("gallery.newPage")}</a>
   {/if}
 </div>
+
+<div class="content" id="gallery-items">
+  {#if resolveError}
+    <div class="empty"><Icon name="folder" size={28} /><p>{resolveError}</p></div>
+  {:else if resolving || (loading && !items.length)}
+    <div class="grid skeleton" aria-busy="true" aria-label={t("common.loading")}>
+      {#each Array(8) as _, i (i)}<div><div class="sk-frame"></div><div class="sk-line"></div><div class="sk-line short"></div></div>{/each}
+    </div>
+  {:else if error}
+    <div class="empty"><Icon name="alert" size={28} /><p class="error">{error}</p></div>
+  {:else if items.length === 0}
+    <div class="empty">
+      <Icon name={tab === "archived" ? "archive" : tab === "favorites" ? "star" : "page"} size={28} />
+      <p>{emptyText}</p>
+      {#if canAdd}<a class="link" href={here.id ? `/new/${here.id}` : "/new"}>{t("gallery.publish")}</a>{/if}
+    </div>
+  {:else if library.layout === "grid"}
+    {#if folders.length}
+      <div class="folders">
+        {#each folders as it, i (it.id)}<ItemTile {it} index={i} />{/each}
+      </div>
+    {/if}
+    {#if pages.length}
+      <div class="grid">
+        {#each pages as it, i (it.id)}<ItemTile {it} index={i + folders.length} />{/each}
+      </div>
+    {/if}
+  {:else}
+    <div class="list" role="treegrid" aria-label={crumbName(here, stack.length - 1)}>
+      <div class="lh" role="row">
+        <span role="columnheader">{t("gallery.colName")}</span>
+        <span role="columnheader">{t("gallery.colShared")}</span>
+        <span role="columnheader">{t("gallery.colUpdated")}</span>
+        <span role="columnheader">{t("gallery.colVersion")}</span>
+        <span role="columnheader"><span class="sr-only">{t("gallery.colActions")}</span></span>
+      </div>
+      {#each [...folders, ...pages] as it (it.id)}<ItemRow {it} parent={here.id} />{/each}
+    </div>
+  {/if}
+</div>
+
+{#if menu}
+  <Menu anchor={menu.anchor} items={menu.items} label={menu.it ? t("gallery.actionsFor", { name: menu.it.name }) : t("gallery.folderActions")} onclose={() => (menu = null)} />
+{/if}
+
+{#if peeking}
+  <Peek
+    it={peeking}
+    onclose={() => (peeking = null)}
+    onstep={(d) => {
+      const n = peeking && stepPage(peeking, d);
+      if (n) peeking = n;
+    }}
+  />
+{/if}
 
 {#if sharing}
   <ShareDialog
@@ -475,9 +531,9 @@
     id={sharing.id}
     name={sharing.name}
     version={sharing.version}
-    onclose={(changed) => {
+    onclose={(c) => {
       sharing = null;
-      if (changed) reload();
+      if (c) changed();
     }}
   />
 {/if}
@@ -486,9 +542,9 @@
   <ConventionsDialog
     id={conventionsFor.id}
     name={conventionsFor.name}
-    onclose={(changed) => {
+    onclose={(c) => {
       conventionsFor = null;
-      if (changed) reload();
+      if (c) changed();
     }}
   />
 {/if}
@@ -499,16 +555,209 @@
     start={stack}
     onclose={(moved) => {
       moving = null;
-      if (moved) reload();
+      if (moved) changed();
     }}
   />
 {/if}
 
 <style>
-  .snippet :global(mark) {
-    background: rgb(251 191 36 / 0.25);
-    color: inherit;
-    border-radius: 2px;
-    padding: 0 1px;
+  .bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-block-size: 56px;
+    padding-inline: 24px;
+    border-block-end: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .burger {
+    display: none;
+  }
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-inline-size: 0;
+    font-size: var(--fs-lg);
+  }
+  .crumbs :global(.sep) {
+    color: var(--mu-2);
+  }
+  .crumb {
+    padding-block: 3px;
+    padding-inline: 6px;
+    border-radius: 6px;
+    color: var(--mu);
+    white-space: nowrap;
+    max-inline-size: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .crumb:hover {
+    background: var(--raise);
+    color: var(--tx);
+  }
+  .crumb.drop {
+    background: var(--ac-a);
+    color: var(--tx);
+    box-shadow: inset 0 0 0 1px var(--ac);
+  }
+  .cur {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    padding-inline: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-inline-size: 0;
+  }
+  .crumbs > .crumb:first-child + .cur,
+  .crumbs > .cur:first-child {
+    padding-inline-start: 0;
+  }
+  .n {
+    color: var(--mu-2);
+    margin-inline-start: 4px;
+  }
+  .sp {
+    flex: 1;
+  }
+  .seg {
+    position: relative;
+    display: flex;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    overflow: hidden;
+    flex: none;
+  }
+  .seg button {
+    position: relative;
+    z-index: 1;
+    inline-size: 34px;
+    block-size: 28px;
+    display: grid;
+    place-items: center;
+    color: var(--mu);
+    transition: color var(--fast);
+  }
+  .seg button[aria-pressed="true"] {
+    color: var(--tx);
+  }
+  .seg i {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 34px;
+    background: var(--raise-2);
+    transition: transform 0.28s var(--spring);
+  }
+  .seg i.list {
+    transform: translateX(34px);
+  }
+  :global([dir="rtl"]) .seg i.list {
+    transform: translateX(-34px);
+  }
+  .content {
+    flex: 1;
+    padding-block: 22px 80px;
+    padding-inline: 24px;
+  }
+  .folders {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 10px 18px;
+    margin-block-end: 26px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 26px 18px;
+  }
+  .list {
+    border-block-start: 1px solid var(--line);
+  }
+  .lh {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px 92px 44px 64px;
+    gap: 14px;
+    align-items: center;
+    block-size: 32px;
+    padding-inline: 8px;
+    color: var(--mu-2);
+    font-size: var(--fs-xs);
+    border-block-end: 1px solid var(--line);
+  }
+  .empty {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    text-align: center;
+    color: var(--mu);
+    padding-block: 90px;
+  }
+  .empty :global(.icon) {
+    color: var(--mu-2);
+  }
+  .skeleton .sk-frame,
+  .skeleton .sk-line {
+    border-radius: 7px;
+    background: linear-gradient(100deg, var(--raise) 30%, var(--raise-2) 50%, var(--raise) 70%);
+    background-size: 300% 100%;
+    animation: shim 1.3s linear infinite;
+  }
+  .skeleton .sk-frame {
+    aspect-ratio: 16 / 10;
+  }
+  .skeleton .sk-line {
+    block-size: 11px;
+    margin-block-start: 10px;
+    inline-size: 80%;
+  }
+  .skeleton .sk-line.short {
+    inline-size: 45%;
+    margin-block-start: 7px;
+  }
+  @keyframes shim {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+  @media (max-width: 860px) {
+    .bar {
+      padding-inline: 10px;
+      gap: 6px;
+    }
+    .burger {
+      display: inline-grid;
+    }
+    .content {
+      padding-block: 16px 80px;
+      padding-inline: 14px;
+    }
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 22px 12px;
+    }
+    .folders {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 12px;
+    }
+    .lh {
+      grid-template-columns: minmax(0, 1fr) auto 34px;
+    }
+    .lh > :nth-child(3),
+    .lh > :nth-child(4) {
+      display: none;
+    }
+    .hide-s {
+      display: none;
+    }
   }
 </style>

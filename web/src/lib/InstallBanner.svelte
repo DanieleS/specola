@@ -3,7 +3,9 @@
   // "SPA"): the browser's own prompt where it has one, the Share menu's "Add
   // to Home Screen" on iOS. Never shown in the installed app, nor once
   // dismissed.
+  import { t } from "./i18n.svelte";
   import { install, ios, standalone } from "./install.svelte";
+  import Icon from "./ui/Icon.svelte";
 
   let { name, key }: { name: string; key: string } = $props();
 
@@ -37,24 +39,44 @@
 </script>
 
 {#if show}
-  <div
-    data-install-banner
-    role="region"
-    aria-label="Install"
-    class="fixed left-1/2 -translate-x-1/2 bottom-3 z-20 w-[calc(100%-2rem)] max-w-md flex items-center gap-3 px-3 py-2 rounded-lg bg-[#0b0d12]/95 text-white text-sm shadow-lg ring-1 ring-white/10"
-  >
-    <span class="flex-1 min-w-0">
+  <div data-install-banner role="region" aria-label={t("install.label")} class="banner">
+    <span class="txt">
       {#if install.prompt}
-        Install <strong class="font-medium">{name}</strong> as an app on this device.
+        {t("install.prompt", { name })}
       {:else}
-        To install <strong class="font-medium">{name}</strong>, tap Share, then “Add to Home Screen”.
+        {t("install.ios", { name })}
       {/if}
     </span>
     {#if install.prompt}
-      <button class="shrink-0 px-3 py-1 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400" onclick={prompt}
-        >Install</button
-      >
+      <button class="btn primary" onclick={prompt}>{t("install.install")}</button>
     {/if}
-    <button class="shrink-0 text-white/60 hover:text-white" aria-label="Dismiss" onclick={dismiss}>✕</button>
+    <button class="icon-btn" aria-label={t("common.close")} onclick={dismiss}><Icon name="close" /></button>
   </div>
 {/if}
+
+<style>
+  .banner {
+    position: fixed;
+    inset-block-end: 12px;
+    inset-inline: 0;
+    margin-inline: auto;
+    z-index: 20;
+    inline-size: min(28rem, calc(100% - 2rem));
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 8px;
+    padding-inline: 12px 6px;
+    border-radius: 12px;
+    background: var(--glass);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line-2);
+    box-shadow: var(--shadow);
+    font-size: var(--fs-sm);
+    animation: fade-up 0.4s var(--spring);
+  }
+  .txt {
+    flex: 1;
+    min-inline-size: 0;
+  }
+</style>

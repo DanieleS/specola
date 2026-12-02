@@ -193,6 +193,8 @@ func New(cfg *config.Config, st *store.Store, a *auth.Auth, tokens mcpauth.Token
 			r.Get("/pages/{id}/versions", s.handleVersions)
 			r.Post("/pages/{id}/versions", s.handleAddVersion)
 			r.Get("/pages/{id}/versions/{v}/files", s.handleVersionFiles)
+			r.Put("/pages/{id}/versions/{v}/thumbnail", s.handleSetThumbnail)
+			r.Get("/pages/{id}/thumbnail", s.handleThumbnail)
 			r.Post("/bundle-uploads", s.handleCreateBundleUpload)
 			// A page's backend: any method, any path below x/.
 			r.HandleFunc("/pages/{id}/x", s.handleBackendCall)
@@ -226,6 +228,7 @@ func New(cfg *config.Config, st *store.Store, a *auth.Auth, tokens mcpauth.Token
 				r.Put("/"+k+"/{id}/favorite", s.handleFavorite)
 				r.Delete("/"+k+"/{id}/favorite", s.handleFavorite)
 				r.Get("/"+k+"/{id}/acl", s.handleListShares)
+				r.Get("/"+k+"/{id}/acl/inherited", s.handleInheritedShares)
 				r.Put("/"+k+"/{id}/acl", s.handleShare)
 				r.Delete("/"+k+"/{id}/acl", s.handleUnshare)
 			}

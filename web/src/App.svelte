@@ -1,15 +1,19 @@
 <script lang="ts">
+  import CommandPalette from "./lib/CommandPalette.svelte";
   import ConnectAgent from "./lib/ConnectAgent.svelte";
   import Gallery from "./lib/Gallery.svelte";
+  import { t } from "./lib/i18n.svelte";
   import Login from "./lib/Login.svelte";
-  import Logo from "./lib/Logo.svelte";
   import PageViewer from "./lib/PageViewer.svelte";
   import PublishForm from "./lib/PublishForm.svelte";
   import Settings from "./lib/Settings.svelte";
+  import Sidebar from "./lib/Sidebar.svelte";
   import { Unauthorized, UNAUTHORIZED_EVENT } from "./lib/api";
+  import { library } from "./lib/library.svelte";
   import * as offline from "./lib/offline.svelte";
   import { nav } from "./lib/router.svelte";
   import { startSession } from "./lib/session";
+  import Toasts from "./lib/ui/Toasts.svelte";
 
   type Route =
     | { name: "list" }
@@ -46,94 +50,83 @@
   addEventListener(UNAUTHORIZED_EVENT, () => (auth = "out"));
 
   // What is kept offline belongs to this user: drop it before signing out.
-  async function logout(e: MouseEvent) {
-    e.preventDefault();
+  async function logout() {
     await offline.clear().catch(() => {});
     location.href = "/auth/logout";
   }
+
+  function keys(e: KeyboardEvent) {
+    if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.code === "KeyK")) {
+      e.preventDefault();
+      library.palette = !library.palette;
+    }
+  }
 </script>
+
+<svelte:window onkeydown={keys} />
 
 {#if auth === "out"}
   <Login error={authError} />
 {:else if auth === "in"}
-  <div class="min-h-screen flex flex-col">
-    <header class="flex items-center justify-between gap-3 px-4 sm:px-5 h-14 border-b border-white/10">
-      <a href="/" class="flex items-center gap-2 font-semibold tracking-tight text-lg">
-        <Logo class="w-5 h-5 text-amber-400" />
-        Specola
-      </a>
-      <div class="flex items-center gap-3 sm:gap-4 text-sm">
-        {#if offline.net.online}
-          <a href="/new" class="whitespace-nowrap px-3 py-1.5 rounded-md bg-amber-500 text-black font-medium hover:bg-amber-400">
-            New page
-          </a>
+  <a class="skip" href="#main">{t("app.skip")}</a>
+  <div class="shell">
+    <Sidebar {email} onlogout={logout} />
+    <main id="main">
+      {#key route.name === "view" ? "view" : route.name}
+        {#if route.name === "view"}
+          <PageViewer id={route.id} />
+        {:else if route.name === "settings"}
+          <Settings />
+        {:else if route.name === "connect"}
+          <ConnectAgent client={route.client} />
+        {:else if route.name === "new"}
+          <PublishForm folderId={route.folderId} />
         {:else}
-          <span
-            class="text-[10px] uppercase tracking-wide text-amber-400/80 border border-amber-400/30 rounded px-1.5 py-0.5"
-            title="Showing what this device keeps for offline">offline</span
-          >
+          <Gallery />
         {/if}
-        {#if email}<span class="text-white/50 hidden sm:inline">{email}</span>{/if}
-        <!-- On a phone the links are icons, so the header fits. -->
-        <a
-          href="#/connect"
-          class={route.name === "connect" ? "text-white" : "text-white/50 hover:text-white/80"}
-          title="Connect a coding agent through MCP"
-          aria-label="Connect an agent"
-          aria-current={route.name === "connect" ? "page" : undefined}
-          ><span class="hidden sm:inline whitespace-nowrap">Connect agent</span><span class="sm:hidden"
-            ><svg
-              class="w-5 h-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              ><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4" /></svg
-            ></span
-          ></a
-        >
-        <a
-          href="/settings"
-          class={route.name === "settings" ? "text-white" : "text-white/50 hover:text-white/80"}
-          title="Preferences for agents"
-          aria-label="Preferences"
-          aria-current={route.name === "settings" ? "page" : undefined}
-          ><span class="hidden sm:inline">Preferences</span><span class="sm:hidden"
-            ><svg
-              class="w-5 h-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              aria-hidden="true"
-              ><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle
-                cx="10"
-                cy="12"
-                r="2"
-              /><circle cx="18" cy="18" r="2" /></svg
-            ></span
-          ></a
-        >
-        <a href="/auth/logout" onclick={logout} class="whitespace-nowrap text-white/50 hover:text-white/80">Logout</a>
-      </div>
-    </header>
-
-    <main class="flex-1">
-      {#if route.name === "view"}
-        <PageViewer id={route.id} />
-      {:else if route.name === "settings"}
-        <Settings />
-      {:else if route.name === "connect"}
-        <ConnectAgent client={route.client} />
-      {:else if route.name === "new"}
-        <PublishForm folderId={route.folderId} />
-      {:else}
-        <Gallery />
-      {/if}
+      {/key}
     </main>
   </div>
+  {#if library.palette}<CommandPalette onclose={() => (library.palette = false)} />{/if}
+{:else}
+  <div class="boot" aria-busy="true"><span class="spin"></span></div>
 {/if}
+<Toasts />
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    min-block-size: 100dvh;
+  }
+  main {
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100dvh;
+  }
+  .boot {
+    display: grid;
+    place-items: center;
+    min-block-size: 100dvh;
+  }
+  .skip {
+    position: absolute;
+    inset-inline-start: 8px;
+    inset-block-start: -40px;
+    z-index: 100;
+    padding-block: 6px;
+    padding-inline: 10px;
+    background: var(--pri);
+    color: var(--on-pri);
+    border-radius: var(--radius);
+  }
+  .skip:focus {
+    inset-block-start: 8px;
+  }
+  @media (max-width: 860px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

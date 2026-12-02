@@ -261,6 +261,17 @@ to `fetch` and `importScripts` against it, so Vite's compiled
 `new URL(file, self.location.href)` (from `?url` imports and
 `new URL(…, import.meta.url)` in a worker) reaches the bundle.
 
+The SDK also answers the viewer's request for a **thumbnail** (README,
+"Thumbnails"): a message `{specola: "snapshot", id, lib, width}` from the
+parent frame makes the page wait until it is still, or until it calls
+`window.specola.ready()`, then draw its own document with the module at
+`lib` and answer `{specola: "snapshot", id, ok, blob}`. An SPA that loads
+its data after starting calls `specola.ready()` once it shows what it should
+look like; one that doesn't is drawn after a quiet moment, at most a few
+seconds after it loads. The hello listener only takes the viewer's `port`
+or `refused` as its answer, and the viewer posts nothing else before
+answering a hello, so older SDKs (in versions cached with them) are safe.
+
 ### Routing (deep paths)
 
 Every route that serves a page also serves it for any path below it, so an SPA

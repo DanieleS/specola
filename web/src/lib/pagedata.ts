@@ -70,7 +70,8 @@ export async function storageName(id: string): Promise<string | null> {
  * they go to the page over the port when its hello asks for them. backend,
  * when the version shown has one, is where its specola.fetch calls go and
  * where its specola.subscribe pushes come from; the returned function also
- * aborts the calls under way and closes the push stream.
+ * aborts the calls under way and closes the push stream. onhello: the page
+ * said hello and was answered.
  */
 export function serveStorage(
   frame: HTMLIFrameElement,
@@ -78,6 +79,8 @@ export function serveStorage(
   saves = true,
   files?: BundleFile[],
   backend?: Backend,
+  /** Called once the page has its port (or was refused one). */
+  onhello?: () => void,
 ): () => void {
   let port: MessagePort | null = null;
   // The backend calls under way, to abort when the page asks or goes.
@@ -93,6 +96,9 @@ export function serveStorage(
       page.postMessage({ specola: "refused", error: "the page navigated; reopen it from Specola" }, "*");
       return;
     }
+    // Once its port is posted (below), other messages can't be mistaken for
+    // the answer to its hello, even by an older SDK.
+    queueMicrotask(() => onhello?.());
     const ch = new MessageChannel();
     const p = (port = ch.port1);
     p.onmessage = (m: MessageEvent<Write | Fetch | Abort | Sub>) => {

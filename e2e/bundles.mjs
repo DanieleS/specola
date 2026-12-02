@@ -221,8 +221,8 @@ async function checkOffline(app, api, id, base) {
     await page.goto(`${app}/new`);
     await page.getByLabel('Title').fill('From the form');
     await page.getByRole('button', { name: 'Get the commands' }).click();
-    await page.locator('code.font-mono').nth(1).waitFor();
-    const commands = await page.locator('code.font-mono').allTextContents();
+    await page.locator('code[data-command]').nth(1).waitFor();
+    const commands = await page.locator('code[data-command]').allTextContents();
     check(
       commands.length === 2 && commands[0] === `npm i -D ${app}/tools/specola-vite-plugin-${pluginVersion}.tgz` && /^npx --no -- specola-publish --upload '.+\/upload\/bundle\/[^/]+'$/.test(commands[1]),
       'new-page form shows the plugin install and publish commands',
@@ -230,7 +230,7 @@ async function checkOffline(app, api, id, base) {
     );
     // The link was made for that title: once it changes, its commands go.
     await page.getByLabel('Title').fill('Another title');
-    check((await page.locator('code.font-mono').count()) === 0, 'new-page form hides commands made for an earlier title');
+    check((await page.locator('code[data-command]').count()) === 0, 'new-page form hides commands made for an earlier title');
 
     await page.goto(`${app}/page/${plain.id}`);
     await kept(plain.id);
@@ -240,8 +240,11 @@ async function checkOffline(app, api, id, base) {
     check(await page.locator('span', { hasText: /^bundle$/ }).first().isVisible(), 'viewer header shows the bundle badge');
     await kept(id, 'bundles');
     check(true, 'opening the bundle kept it with its files');
-    await page.getByRole('button', { name: 'Save offline' }).click();
-    await page.getByRole('button', { name: 'Saved offline ✓' }).waitFor();
+    // "Keep on this device", a switch in the viewer's ⋯ menu.
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Keep on this device' }).click();
+    await page.locator('[data-keep-offline][aria-checked="true"]').waitFor();
+    await page.keyboard.press('Escape');
     check(true, 'bundle saved offline (pinned)');
     const cached = await page.evaluate(async (pid) => {
       const c = await caches.open('specola-pages');

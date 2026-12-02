@@ -28,7 +28,7 @@ func (s *Store) SetFavorite(ctx context.Context, sub string, kind ItemKind, id s
 // Favorites lists the items sub starred and can still see, folders by name
 // then pages most recently updated first.
 func (s *Store) Favorites(ctx context.Context, sub string) ([]TreeItem, error) {
-	return listItems(ctx, s.pool, `
+	return listItems(ctx, s.pool, sub, `
 		SELECT 'folder', f.id::text, f.name, f.slug, 0, f.updated_at, folder_access($1, f.id),
 		       EXISTS (SELECT 1 FROM acl_entry e WHERE e.folder_id = f.id), true
 		FROM favorite fv JOIN folder f ON f.id = fv.folder_id

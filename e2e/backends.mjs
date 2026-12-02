@@ -659,7 +659,7 @@ async function purge(id) {
   try {
     const page = await ctx.newPage();
     await page.goto(`${app}/`);
-    await page.getByRole('button', { name: 'Archived' }).click();
+    await page.getByRole('link', { name: 'Archived' }).click();
     const notice = page.locator('[data-purge-notice]');
     await notice.waitFor({ timeout: 10000 }).catch(() => {});
     check(/Backend data will be deleted on/.test((await notice.textContent().catch(() => '')) ?? ''), 'the Archived list shows it');
