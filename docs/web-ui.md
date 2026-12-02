@@ -81,10 +81,8 @@ MessageFormat (`"{n, plural, one {# page} other {# pages}}"`, `"Share
   language rather than the browser's.
 - The language is the one chosen in Settings (kept per browser), else the
   browser's, else English; `html[lang]` and `html[dir]` follow it.
-- Other built-in languages load when chosen. An instance adds its own
-  through `SPECOLA_LOCALES_DIR` (see the README, "Languages"): the server
-  lists them at `/locales/index.json` and serves each at
-  `/locales/{lang}.json`; they are merged over the built-in messages.
+- Languages other than English load when chosen. A new language is a new
+  file in `src/locales`, nothing else.
 
 Rules:
 

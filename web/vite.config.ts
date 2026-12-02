@@ -18,7 +18,6 @@ export default defineConfig({
       "/view": "http://localhost:8080",
       "/s/": "http://localhost:8080",
       "/auth": "http://localhost:8080",
-      "/locales": "http://localhost:8080",
       "/healthz": "http://localhost:8080",
       // Page apps: the manifest and icons; the shell itself is the SPA's.
       "^/app/[^/]+/manifest\\.webmanifest$": "http://localhost:8080",

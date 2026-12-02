@@ -547,16 +547,10 @@ dark or the system's theme. Messages are ICU MessageFormat strings in
 dates, numbers and lists are formatted by the browser in the chosen
 language. Right-to-left languages are laid out mirrored.
 
-To **add a language to an instance** without rebuilding, put a
-`<lang>.json` (say `de.json` or `pt-BR.json`) in a directory and point
-`SPECOLA_LOCALES_DIR` at it: the language is offered in Settings, and its
-messages are used where it has them, English elsewhere. A file named after
-a built-in language (`it.json`) changes just the messages it has. Files are
-read on each request: no restart needed. Check one with
-`node web/scripts/check-i18n.mjs path/to/de.json` (it says which keys are
-missing and which messages don't parse). To add a language to Specola
-itself, add the file to `web/src/locales`; `npm run check` fails until it
-has every key.
+Translations are built into the app, nothing to run beside it. To add a
+language, add `web/src/locales/<lang>.json` (say `de.json` or `pt-BR.json`)
+and rebuild; `npm run check` fails until it has every key and every message
+parses.
 
 The descriptions of the MCP tools and what Specola tells agents stay in
 English: a model reads them, not a person.
@@ -586,7 +580,6 @@ All via environment variables (see [`specola.env.example`](./specola.env.example
 | `SPECOLA_VIEW_ORIGIN` | no | serve rendered pages from this separate origin, e.g. `https://view.example.com` (needs `SPECOLA_SESSION_SECRET`) |
 | `SPECOLA_DEV_AUTH_EMAIL` | dev | bypass OIDC; treat every request as this user (used as both `sub` and email) |
 | `SPECOLA_LISTEN` | no | listen address (default `:8080`) |
-| `SPECOLA_LOCALES_DIR` | no | a directory of `<lang>.json` translations that add languages to the web app or change some of its messages, without rebuilding ([Languages](#languages)) |
 | `SPECOLA_RUNNER_URL` | no | the page backend runner; with `SPECOLA_RUNNER_TOKEN` and `SPECOLA_SECRETS_KEY`, enables [page backends](#page-backends) |
 | `SPECOLA_RUNNER_TOKEN` | with the runner | shared bearer for the internal API (≥ 16 characters) |
 | `SPECOLA_SECRETS_KEY` | with the runner | 32 bytes, base64 |

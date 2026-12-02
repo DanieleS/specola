@@ -5,9 +5,8 @@
 // `npm run check` fails.
 //
 // Usage: node scripts/check-i18n.mjs [file.json ...]   (default: src/locales/*)
-// An instance's own SPECOLA_LOCALES_DIR files can be checked the same way;
-// they may leave keys out (the built-in message is used), so for files
-// given as arguments a missing key is only a warning.
+// For files given as arguments (a translation in progress), a missing key
+// is only a warning.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

@@ -1,9 +1,6 @@
 // The app's translations. Messages are ICU MessageFormat strings, one JSON
 // file per language in src/locales (en.json is the source: every key is
-// there). An instance can add languages, or change some messages, without
-// rebuilding: the server hands out the files of SPECOLA_LOCALES_DIR at
-// /locales/{lang}.json (internal/server/locales.go), merged here over the
-// built-in ones.
+// there). They are built into the app: a new language is a new file there.
 //
 // t(key, values) is reactive: templates that call it render again when the
 // language changes. Dates, numbers, lists and sizes go through Intl, in the
@@ -34,15 +31,13 @@ export const i18n = $state({
   /** The language in use, a BCP 47 tag. */
   locale: "en",
   dir: "ltr" as "ltr" | "rtl",
-  /** The languages on offer: built in, added by the instance. */
+  /** The languages on offer. */
   available: ["en", ...builtInCodes] as string[],
   /** Bumped when messages change, so t() is read again. */
   version: 0,
 });
 
 let messages: Messages = en;
-// The languages SPECOLA_LOCALES_DIR has files for (internal/server/locales.go).
-let serverLocales: string[] = [];
 const formatters = new Map<string, IntlMessageFormat>();
 
 export const isRTL = (code: string) => RTL.has(code.split("-")[0].toLowerCase()) || code === "ar-XB";
@@ -92,17 +87,6 @@ export function pseudoOffered(): boolean {
   }
 }
 
-async function overrides(code: string): Promise<Messages> {
-  if (!serverLocales.includes(code)) return {};
-  try {
-    const res = await fetch(`/locales/${encodeURIComponent(code)}.json`, { credentials: "same-origin" });
-    return res.ok ? await res.json() : {};
-  } catch {
-    // Offline, or no such file: the built-in messages.
-    return {};
-  }
-}
-
 function pseudo(m: Messages, code: string): Messages {
   if (code !== "en-XA") return m;
   const map: Record<string, string> = { a: "á", e: "é", i: "î", o: "ö", u: "û", c: "ç", n: "ñ", s: "ŝ", y: "ý", A: "Å", E: "É", O: "Ö" };
@@ -147,7 +131,6 @@ export async function setLocale(code: string, remember = true) {
   const base = code === "en-XA" || code === "ar-XB" ? "en" : code;
   const file = builtIn[`../locales/${base}.json`];
   if (file && base !== "en") Object.assign(m, (await file()).default);
-  Object.assign(m, await overrides(base));
   m = pseudo(m, code);
   messages = m;
   formatters.clear();
@@ -167,13 +150,6 @@ export async function setLocale(code: string, remember = true) {
 
 /** Loads the messages before the app first renders. */
 export async function initI18n() {
-  try {
-    const res = await fetch("/locales/index.json", { credentials: "same-origin" });
-    serverLocales = res.ok ? await res.json() : [];
-    for (const c of serverLocales) if (!i18n.available.includes(c)) i18n.available.push(c);
-  } catch {
-    // Offline: the built-in languages.
-  }
   await setLocale(preferred(), false);
 }
 

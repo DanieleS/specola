@@ -30,7 +30,7 @@ export function navigate(href: string, opts: { replace?: boolean; state?: unknow
 // Paths the server answers itself (internal/server): a link there leaves the
 // app. The app's own routes must stay clear of them.
 const SERVER_PATHS =
-  /^\/(api|app|app-icons|locales|view|s|b|p|t|tools|auth|mcp|upload|internal|healthz|public-sw\.js|\.well-known)(\/|$)/;
+  /^\/(api|app|app-icons|view|s|b|p|t|tools|auth|mcp|upload|internal|healthz|public-sw\.js|\.well-known)(\/|$)/;
 
 addEventListener("popstate", update);
 

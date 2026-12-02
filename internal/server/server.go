@@ -161,9 +161,6 @@ func New(cfg *config.Config, st *store.Store, a *auth.Auth, tokens mcpauth.Token
 		s.viewMux = vr
 	}
 
-	// Translations an instance adds (locales.go) need no session either.
-	r.Get("/locales/{name}", s.handleLocale)
-
 	// Page apps' icons need no session (apps.go); any other path under
 	// /app/ than an app's own answers 404 rather than the SPA shell.
 	s.routesAppIcons(r)
