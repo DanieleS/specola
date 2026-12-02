@@ -32,10 +32,12 @@ func NewAccessTokenVerifier(ctx context.Context, issuer, resource string) (mcpau
 			return nil, fmt.Errorf("%w: no sub claim", mcpauth.ErrInvalidToken)
 		}
 		var claims struct {
-			Scope string `json:"scope"`
-			Email string `json:"email"`
+			Scope         string `json:"scope"`
+			Email         string `json:"email"`
+			EmailVerified *bool  `json:"email_verified"`
 		}
 		_ = t.Claims(&claims)
+		claims.Email = VerifiedEmail(claims.Email, claims.EmailVerified)
 		info := &mcpauth.TokenInfo{
 			UserID:     t.Subject,
 			Expiration: t.Expiry,

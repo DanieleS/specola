@@ -133,13 +133,15 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var claims struct {
-		Email string `json:"email"`
-		Name  string `json:"name"`
+		Email         string `json:"email"`
+		EmailVerified *bool  `json:"email_verified"`
+		Name          string `json:"name"`
 	}
 	if err := idToken.Claims(&claims); err != nil || idToken.Subject == "" {
 		http.Error(w, "no subject in id_token", http.StatusUnauthorized)
 		return
 	}
+	claims.Email = VerifiedEmail(claims.Email, claims.EmailVerified)
 	id := Identity{Sub: idToken.Subject, Email: claims.Email}
 	if a.OnLogin != nil {
 		if err := a.OnLogin(r.Context(), id, claims.Name); err != nil {
@@ -192,4 +194,16 @@ func (a *Auth) Identity(r *http.Request) Identity {
 		return Identity{}
 	}
 	return Identity{Sub: s.Sub, Email: s.Email}
+}
+
+// VerifiedEmail is the email claim to go by: none when the provider says, with
+// email_verified false, that it has not checked the address is the user's.
+// People are found by email when something is shared with them, so an
+// address anyone could have typed must not name them. A provider that sends
+// no email_verified is taken at its word.
+func VerifiedEmail(email string, verified *bool) string {
+	if verified != nil && !*verified {
+		return ""
+	}
+	return email
 }
