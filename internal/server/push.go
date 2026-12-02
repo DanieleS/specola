@@ -204,6 +204,12 @@ func (s *Server) handlePageEvents(w http.ResponseWriter, r *http.Request) {
 		backendError(w, http.StatusServiceUnavailable, "backend-disabled", "page backends are not enabled on this instance")
 		return
 	}
+	key := "user\x00" + sub + "\x00" + t.ID
+	if !s.streams.acquire(key, maxStreamsPerUserPage) {
+		tooManyStreams(w)
+		return
+	}
+	defer s.streams.release(key)
 	s.streamEvents(w, r, &subscriber{page: t.ID, version: version, topics: topics, sub: sub},
 		version != t.Version, func(ctx context.Context) string {
 			t, err := s.st.BackendTarget(ctx, sub, id)
@@ -552,4 +558,9 @@ func (h *pushHub) checkVersions() {
 			sub.stop("superseded")
 		}
 	}
+}
+
+func tooManyStreams(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	backendError(w, http.StatusTooManyRequests, "too-many-requests", "too many event streams are open on this page; close one first")
 }

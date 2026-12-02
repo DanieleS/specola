@@ -25,6 +25,16 @@ import { DatabaseSync } from 'node:sqlite';
 // and then taken again under the same id between two looks.
 const named = new Map();
 
+/**
+ * Whether db's `files` is a plain table. The index is the page's own file
+ * and the runner reads it synchronously: a view by that name could hide a
+ * query that never ends, and would stop every page with it. sqlite_schema
+ * itself is always a table.
+ */
+export function hasFilesTable(db) {
+  return db.prepare("SELECT type FROM sqlite_schema WHERE name = 'files'").get()?.type === 'table';
+}
+
 function indexNames(file) {
   let db;
   try {
@@ -36,6 +46,7 @@ function indexNames(file) {
   try {
     // The live index may be mid-write: wait, don't fail.
     db.exec('PRAGMA busy_timeout = 5000');
+    if (!hasFilesTable(db)) return [];
     return db.prepare('SELECT DISTINCT sha256 FROM files').all().map((r) => r.sha256);
   } catch (err) {
     if (/no such table/.test(err.message)) return [];

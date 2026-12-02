@@ -2,8 +2,11 @@ package pageapp
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 )
 
@@ -84,6 +87,15 @@ func TestCheckIcon(t *testing.T) {
 	}
 	if _, err := CheckIcon([]byte("GIF89a")); err == nil {
 		t.Error("not a PNG")
+	}
+	// A small file that declares a huge picture is refused by its header,
+	// before anything is allocated for it: here the header alone, 60000 wide.
+	huge := pngOf(t, 1, 1)
+	binary.BigEndian.PutUint32(huge[16:], 60000)
+	binary.BigEndian.PutUint32(huge[20:], 60000)
+	binary.BigEndian.PutUint32(huge[29:], crc32.ChecksumIEEE(huge[12:29]))
+	if _, err := CheckIcon(huge); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("huge icon: %v", err)
 	}
 }
 

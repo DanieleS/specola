@@ -93,6 +93,20 @@ func (s *Store) MintGrant(ctx context.Context, req GrantRequest, ttl time.Durati
 // to the target (ErrForbidden if they can still see it but no longer edit),
 // ErrGrantGone for a used or expired grant, and ErrGrantKind for a grant that
 // isn't a plain upload.
+// CheckUploadGrant reports whether token is a grant RedeemUpload could still
+// take (ErrNotFound, ErrGrantGone or ErrGrantKind otherwise), without using
+// it: the upload handler asks before it reads the body.
+func (s *Store) CheckUploadGrant(ctx context.Context, token string) error {
+	g, err := openGrant(ctx, s.pool, token, false)
+	if err != nil {
+		return err
+	}
+	if g.bundle {
+		return ErrGrantKind
+	}
+	return nil
+}
+
 func (s *Store) RedeemUpload(ctx context.Context, token, html string) (id string, version int, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		g, err := openGrant(ctx, tx, token, true)

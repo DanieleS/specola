@@ -385,6 +385,17 @@ func (s *Server) handlePublicEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := chi.URLParam(r, "token")
+	all, one := "link\x00"+t.LinkID, "link\x00"+t.LinkID+"\x00"+s.clientIP(r)
+	if !s.streams.acquire(all, maxStreamsPerLink) {
+		tooManyStreams(w)
+		return
+	}
+	defer s.streams.release(all)
+	if !s.streams.acquire(one, maxStreamsPerUserPage) {
+		tooManyStreams(w)
+		return
+	}
+	defer s.streams.release(one)
 	s.streamEvents(w, r, &subscriber{page: t.ID, version: version, topics: topics, public: true},
 		version != t.Version || t.Manifest == nil, func(ctx context.Context) string {
 			// Revoking or expiring the link ends its streams too.

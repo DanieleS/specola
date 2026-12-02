@@ -145,6 +145,12 @@ func (s *Store) Rename(ctx context.Context, sub string, kind ItemKind, id, name 
 // Move moves an item sub can edit into dest, a folder sub can edit, or to the
 // root (nil), which only the item's owner may do since it lands in the
 // creator's own root. A folder can't move into itself or below itself.
+//
+// Whoever created a folder owns everything beneath it, so a move can hand an
+// item to new owners. Only an owner of the item may do that: an editor may
+// move it only where no one would own it who doesn't already (ErrForbidden
+// otherwise), which keeps them from making themselves, or anyone else, its
+// owner by moving it into a folder of theirs.
 func (s *Store) Move(ctx context.Context, sub string, kind ItemKind, id string, dest *string) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		min := RoleEditor
@@ -156,6 +162,15 @@ func (s *Store) Move(ctx context.Context, sub string, kind ItemKind, id string, 
 		}
 		if err := checkFolder(ctx, tx, dest, sub, RoleEditor); err != nil {
 			return err
+		}
+		if dest != nil && checkItem(ctx, tx, kind, id, sub, RoleOwner, false) != nil {
+			gains, err := moveAddsOwner(ctx, tx, kind, id, *dest)
+			if err != nil {
+				return err
+			}
+			if gains {
+				return ErrForbidden
+			}
 		}
 		if kind == KindFolder && dest != nil {
 			var cycle bool
@@ -179,6 +194,27 @@ func (s *Store) Move(ctx context.Context, sub string, kind ItemKind, id string, 
 		}
 		return relocate(ctx, tx, kind, id, name, dest, false, sub)
 	})
+}
+
+// moveAddsOwner reports whether moving an item into dest would make someone
+// its owner who is not one now: a creator of dest or of a folder above it
+// who created neither the item nor a folder it is under.
+func moveAddsOwner(ctx context.Context, q querier, kind ItemKind, id, dest string) (bool, error) {
+	var gains bool
+	err := q.QueryRow(ctx, `
+		WITH RECURSIVE cur AS (
+		  SELECT created_by_sub, `+kind.parentColumn()+` AS parent_id, 0 AS depth FROM `+kind.table()+` WHERE id = $1::uuid
+		  UNION ALL
+		  SELECT f.created_by_sub, f.parent_id, cur.depth + 1 FROM folder f JOIN cur ON f.id = cur.parent_id
+		  WHERE cur.depth < 64
+		), new AS (
+		  SELECT created_by_sub, parent_id, 0 AS depth FROM folder WHERE id = $2::uuid
+		  UNION ALL
+		  SELECT f.created_by_sub, f.parent_id, new.depth + 1 FROM folder f JOIN new ON f.id = new.parent_id
+		  WHERE new.depth < 64
+		)
+		SELECT EXISTS (SELECT 1 FROM new WHERE created_by_sub NOT IN (SELECT created_by_sub FROM cur))`, id, dest).Scan(&gains)
+	return gains, err
 }
 
 // Archive hides an item and everything beneath it. Only its owner may.

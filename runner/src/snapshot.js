@@ -21,7 +21,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { RunnerError } from './errors.js';
 import { INDEX_SCHEMA } from './worker/files.mjs';
 import { pathProblem } from './worker/paths.mjs';
-import { heldBlobs } from './worker/usage.mjs';
+import { hasFilesTable, heldBlobs } from './worker/usage.mjs';
 
 /** A snapshot id, exactly as the contract has it. */
 export const SNAPSHOT_ID = /^[0-9]{8}T[0-9]{6}Z-[a-z-]+(-v[0-9]+)?$/;
@@ -283,6 +283,7 @@ function indexNames(file) {
   try {
     // The live index may be mid-write in the worker: wait, don't fail.
     db.exec('PRAGMA busy_timeout = 5000');
+    if (!hasFilesTable(db)) return [];
     return db.prepare('SELECT DISTINCT sha256 FROM files').all().map((r) => r.sha256);
   } catch (err) {
     if (/no such table/.test(err.message)) return [];
@@ -295,6 +296,7 @@ function indexNames(file) {
 function indexCount(file) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    if (!hasFilesTable(db)) return 0;
     return db.prepare('SELECT count(*) AS n FROM files').get().n;
   } catch (err) {
     if (/no such table/.test(err.message)) return 0;

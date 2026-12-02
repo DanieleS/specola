@@ -130,6 +130,22 @@ func TestRenameMoveArchive(t *testing.T) {
 		expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":null}`, http.StatusForbidden)
 		expect(alice, "PUT", "/api/folders/"+b+"/acl", `{"email":"`+bob+`","role":"viewer"}`, http.StatusNoContent)
 		expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":"`+b+`"}`, http.StatusForbidden)
+		// An editor can't make themselves the owner of someone's item by
+		// moving it into a folder they created, in the shared folder or in
+		// their own root; its owner can move it there.
+		mine := create(bob, "/api/folders", `{"name":"Bob's","parentId":"`+a+`"}`)
+		own := create(bob, "/api/folders", `{"name":"Bob's own"}`)
+		for _, dest := range []string{mine, own} {
+			expect(bob, "PATCH", "/api/pages/"+p, `{"parentId":"`+dest+`"}`, http.StatusForbidden)
+			expect(bob, "PATCH", "/api/folders/"+b, `{"parentId":"`+dest+`"}`, http.StatusForbidden)
+		}
+		expect(bob, "GET", "/api/pages/"+p+"/acl", "", http.StatusForbidden)
+		// What the editor made themselves is theirs to move there.
+		q := create(bob, "/api/pages", `{"name":"Bob's page","html":"<p>x</p>","folderId":"`+a+`"}`)
+		expect(bob, "PATCH", "/api/pages/"+q, `{"parentId":"`+mine+`"}`, http.StatusNoContent)
+		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":"`+mine+`"}`, http.StatusNoContent)
+		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":"`+a+`"}`, http.StatusNoContent)
+
 		expect(alice, "PATCH", "/api/pages/"+p, `{"parentId":null}`, http.StatusNoContent)
 		if tree := expect(alice, "GET", "/api/tree", "", http.StatusOK); !strings.Contains(tree, p) {
 			t.Fatalf("page not at root: %s", tree)
@@ -174,4 +190,44 @@ func TestRenameMoveArchive(t *testing.T) {
 			t.Fatalf("slug after unarchive = %q", s)
 		}
 	})
+}
+
+// A request that changes something on behalf of the signed-in user must
+// come from Specola's own pages: another site's form or script is refused,
+// while reads and clients that are not browsers go through.
+func TestCrossSiteRequestsRefused(t *testing.T) {
+	ts := newTestServer(t)
+	const alice = "alice@example.com"
+	post := func(h http.Header) int {
+		t.Helper()
+		req, err := http.NewRequest("POST", ts.URL+"/api/folders", strings.NewReader(`{"name":"F"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = h
+		req.Header.Set(userHeader, alice)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for name, c := range map[string]struct {
+		h    http.Header
+		want int
+	}{
+		"no browser headers":  {http.Header{}, http.StatusCreated},
+		"same origin":         {http.Header{"Sec-Fetch-Site": {"same-origin"}}, http.StatusCreated},
+		"another site":        {http.Header{"Sec-Fetch-Site": {"cross-site"}, "Content-Type": {"text/plain"}}, http.StatusForbidden},
+		"a sibling host":      {http.Header{"Sec-Fetch-Site": {"same-site"}}, http.StatusForbidden},
+		"another origin, old": {http.Header{"Origin": {"https://evil.example"}}, http.StatusForbidden},
+	} {
+		if got := post(c.h); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+	if code, _ := call(t, ts, alice, "GET", "/api/tree", ""); code != http.StatusOK {
+		t.Fatalf("read: %d", code)
+	}
 }
